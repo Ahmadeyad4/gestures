@@ -38,6 +38,7 @@ class GestureService : Service(), LifecycleOwner {
         get() = registry
 
     private val gate = GestureGate()
+    private val palmDetector = PalmSwipeDetector()
     private var analyzer: HandAnalyzer? = null
     private var cameraProvider: ProcessCameraProvider? = null
     private var started = false
@@ -57,6 +58,7 @@ class GestureService : Service(), LifecycleOwner {
             started = true
             isRunning = true
             startInForeground()
+            GestureTileService.requestUpdate(this)
             registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
             registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
             startCamera()
@@ -68,6 +70,7 @@ class GestureService : Service(), LifecycleOwner {
 
     override fun onDestroy() {
         isRunning = false
+        GestureTileService.requestUpdate(this)
         started = false
         try {
             cameraProvider?.unbindAll()
@@ -78,6 +81,7 @@ class GestureService : Service(), LifecycleOwner {
         analyzer?.close()
         analyzer = null
         gate.reset()
+        palmDetector.reset()
         registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         super.onDestroy()
     }
@@ -87,7 +91,7 @@ class GestureService : Service(), LifecycleOwner {
     private fun startCamera() {
         val handAnalyzer = HandAnalyzer(
             context = this,
-            onDirection = { direction -> onDirection(direction) },
+            onFrame = { frame -> onFrame(frame) },
             onError = { message ->
                 Handler(Looper.getMainLooper()).post {
                     Toast.makeText(
@@ -134,13 +138,14 @@ class GestureService : Service(), LifecycleOwner {
         }, { runnable -> Handler(Looper.getMainLooper()).post(runnable) })
     }
 
-    /** One completed pointing gesture = one swipe in the other app. */
-    private fun onDirection(direction: Direction?) {
-        val fired = gate.onFrame(
-            direction,
-            SystemClock.uptimeMillis(),
-            Prefs.holdMs(this)
-        ) ?: return
+    /** One completed gesture = one swipe in the other app. */
+    private fun onFrame(frame: HandFrame) {
+        val now = SystemClock.uptimeMillis()
+        val fired = when (Prefs.gestureMode(this)) {
+            Prefs.GestureMode.PALM -> palmDetector.onFrame(frame.palm, now)
+            Prefs.GestureMode.POINT ->
+                gate.onFrame(frame.pointing, now, Prefs.holdMs(this))
+        } ?: return
         // Gesture direction = swipe direction (point right, swipe
         // right). The reverse setting flips all four.
         val swipeDirection =
@@ -207,7 +212,7 @@ class GestureService : Service(), LifecycleOwner {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_gesture)
             .setContentTitle("إيماءاتي شغال")
-            .setContentText("الكاميرا الأمامية تراقب إشارتك: ☝️ للتالي، 👇 للسابق، 👉 سحبة يمين، 👈 سحبة يسار. التصوير ما ينحفظ ولا يروح لأي مكان.")
+            .setContentText("الكاميرا الأمامية تراقب إيدك: حرّك كفك المفتوح ليفوك للتالي، ليجوه للسابق، يمين ويسار لسحبة بنفس الاتجاه. التصوير ما ينحفظ ولا يروح لأي مكان.")
             .setContentIntent(openIntent)
             .setOngoing(true)
             .addAction(

@@ -63,6 +63,26 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
+        <!-- Quick Settings tile in the shade: one tap toggles flip
+             mode. Active + toggleable so its state tracks the
+             service and accessibility sees it as a switch. -->
+        <service
+            android:name=".GestureTileService"
+            android:exported="true"
+            android:label="إيماءاتي"
+            android:icon="@drawable/ic_stat_gesture"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
         <provider
             android:name=".UpdateProvider"
             android:authorities="com.imaati.updateprovider"

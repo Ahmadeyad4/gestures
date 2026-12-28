@@ -24,12 +24,16 @@ import java.util.concurrent.Executors
  * Everything is on-device: frames go to the landmarker in memory and
  * are dropped. Nothing is recorded, saved or sent anywhere.
  *
- * [onDirection] is called from MediaPipe's result thread with the
- * classified direction, or null when no pointing hand is visible.
+ * [onFrame] is called from MediaPipe's result thread with the
+ * pointing direction and the palm state, either of which may be
+ * null when no hand is visible.
  */
+
+/** One analysed frame: pointing direction plus palm centre/open. */
+class HandFrame(val pointing: Direction?, val palm: PalmState?)
 class HandAnalyzer(
     context: Context,
-    private val onDirection: (Direction?) -> Unit,
+    private val onFrame: (HandFrame) -> Unit,
     private val onError: (String) -> Unit
 ) {
 
@@ -57,8 +61,8 @@ class HandAnalyzer(
             .setResultListener { result, _ ->
                 if (closed) return@setResultListener
                 val hands = result.landmarks()
-                val direction = if (hands.isEmpty()) {
-                    null
+                val frame = if (hands.isEmpty()) {
+                    HandFrame(null, null)
                 } else {
                     val points = hands[0]
                     // Mirror x into the user's point of view. CameraX
@@ -72,9 +76,12 @@ class HandAnalyzer(
                     // unaffected.
                     val xs = FloatArray(points.size) { 1f - points[it].x() }
                     val ys = FloatArray(points.size) { points[it].y() }
-                    GestureClassifier.classify(xs, ys)
+                    HandFrame(
+                        GestureClassifier.classify(xs, ys),
+                        palmState(xs, ys)
+                    )
                 }
-                onDirection(direction)
+                onFrame(frame)
             }
             .setErrorListener { error ->
                 if (!closed) onError(error.message ?: "خطأ بالتعرف على اليد")

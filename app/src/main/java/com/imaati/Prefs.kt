@@ -13,6 +13,7 @@ object Prefs {
     private const val KEY_HOLD_MS = "hold_ms"
     private const val KEY_VIBRATE = "vibrate_on_flip"
     private const val KEY_AUTO_UPDATE = "auto_update"
+    private const val KEY_GESTURE_MODE = "gesture_mode"
 
     const val HOLD_MIN_MS = 100
     const val HOLD_MAX_MS = 1000
@@ -60,5 +61,25 @@ object Prefs {
 
     fun setAutoUpdate(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_AUTO_UPDATE, value).apply()
+    }
+
+    /** How a flip is gestured: moving the whole open palm, or pointing. */
+    enum class GestureMode { PALM, POINT }
+
+    /**
+     * Default is moving the open palm (the owner's chosen way);
+     * pointing with the index finger stays as the alternative.
+     */
+    fun gestureMode(context: Context): GestureMode =
+        if (prefs(context).getString(KEY_GESTURE_MODE, null) == "point") {
+            GestureMode.POINT
+        } else {
+            GestureMode.PALM
+        }
+
+    fun setGestureMode(context: Context, mode: GestureMode) {
+        prefs(context).edit()
+            .putString(KEY_GESTURE_MODE, if (mode == GestureMode.POINT) "point" else "palm")
+            .apply()
     }
 }

@@ -3,10 +3,13 @@ package com.imaati
 import android.Manifest
 import android.app.Activity
 import android.app.NotificationManager
+import android.app.StatusBarManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.Icon
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
@@ -23,6 +26,8 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
@@ -43,8 +48,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * إيماءاتي — point up/down at the front camera to flip in other
- * apps. This screen: permission status, an in-app trial with camera
+ * إيماءاتي — move an open palm (or point) at the front camera to
+ * flip in other apps. This screen: permission status, an in-app trial with camera
  * preview (no real flipping), start/stop for flip mode, settings,
  * and in-app updates. Plain Views, Arabic RTL.
  */
@@ -71,6 +76,8 @@ class MainActivity : Activity(), LifecycleOwner {
     private var trialAnalyzer: HandAnalyzer? = null
     private var trialProvider: ProcessCameraProvider? = null
     private val trialGate = GestureGate()
+    private val trialPalmDetector = PalmSwipeDetector()
+    private var instructionsView: TextView? = null
     @Volatile private var trialFiredUntil = 0L
 
     // Flip mode
@@ -102,6 +109,7 @@ class MainActivity : Activity(), LifecycleOwner {
     // rotation), never resumes a download the user paused by hand in
     // this same open, and only opens the installer while foreground.
     private var autoHandledThisOpen = false
+    private var pendingAutostart = false
     private var autoPausedNumber = 0L
     private var downloadStartedByAuto = false
     private var isForeground = false
@@ -119,6 +127,7 @@ class MainActivity : Activity(), LifecycleOwner {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingAutostart = intent?.getBooleanExtra(EXTRA_AUTOSTART, false) == true
         registry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         autoHandledThisOpen =
             savedInstanceState?.getBoolean(STATE_AUTO_HANDLED, false) ?: false
@@ -129,6 +138,14 @@ class MainActivity : Activity(), LifecycleOwner {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(STATE_AUTO_HANDLED, autoHandledThisOpen)
         super.onSaveInstanceState(outState)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent?.getBooleanExtra(EXTRA_AUTOSTART, false) == true) {
+            pendingAutostart = true
+        }
     }
 
     override fun onStart() {
@@ -190,13 +207,9 @@ class MainActivity : Activity(), LifecycleOwner {
         val root = column()
 
         root.addView(text("إيماءاتي", 28f, bold = true))
-        root.addView(text(
-            "☝️ للتالي: سبابتك ممدودة ليفوك وبقية أصابعك مطوية، وثبّتها لحظة.\n" +
-                "👇 للسابق: اقلب إيدك وسبابتك ممدودة ليجوه وبقية أصابعك مطوية، وثبّتها لحظة.\n" +
-                "👉 سحبة يمين، و👈 سحبة يسار: سبابتك ممدودة لليمين أو اليسار وبقية أصابعك مطوية.\n" +
-                "وبين تقليبة وتقليبة بنفس الاتجاه، نزّل إيدك أو افتحها لحظة.",
-            16f
-        ).apply { setPadding(0, dp(6), 0, 0) })
+        instructionsView = text("", 16f).apply { setPadding(0, dp(6), 0, 0) }
+        root.addView(instructionsView)
+        updateInstructions()
         root.addView(text(
             "الخصوصية: التعرف على إيدك يصير على هاتفك نفسه. التصوير ما ينحفظ " +
                 "ولا يروح لأي مكان، والكاميرا تشتغل بس من تشغّل التجربة أو وضع التقليب.",
@@ -296,9 +309,8 @@ class MainActivity : Activity(), LifecycleOwner {
         explanation(
             root,
             "جرّب إشارتك هنا أولاً: تشوف الكاميرا وشنو دا ينكشف، بدون تقليب فعلي. " +
-                "☝️ سبابة ليفوك للتالي، 👇 اقلب إيدك وسبابتك ليجوه للسابق، " +
-                "👉 يمين و👈 يسار لسحبة بنفس الاتجاه. بقية أصابعك مطوية " +
-                "بكل الحالات وثبّت الإشارة لحظة، وخلي الهاتف ثابت وكدامك."
+                "بالنمط المختار بالإعدادات: حرّك كفك المفتوح، أو أشر بسبابتك " +
+                "وبقية أصابعك مطوية وثبّت لحظة. خلي الهاتف ثابت وكدامك."
         )
         trialBtn = button("تشغيل التجربة") {
             if (trialOn) stopTrial() else startTrial()
@@ -346,6 +358,46 @@ class MainActivity : Activity(), LifecycleOwner {
 
     private fun addSettingsSection(root: LinearLayout) {
         sectionTitle(root, "الإعدادات")
+
+        root.addView(text("نمط الإيماء", 17f).apply { setPadding(0, dp(8), 0, 0) })
+        val palmRadio = RadioButton(this).apply {
+            text = "✋ تحريك الكف"
+            textSize = 17f
+        }
+        val pointRadio = RadioButton(this).apply {
+            text = "☝️ تأشير بالسبابة"
+            textSize = 17f
+        }
+        val modeGroup = RadioGroup(this).apply {
+            addView(palmRadio)
+            addView(pointRadio)
+            check(
+                if (Prefs.gestureMode(this@MainActivity) == Prefs.GestureMode.POINT) {
+                    pointRadio.id
+                } else {
+                    palmRadio.id
+                }
+            )
+            setOnCheckedChangeListener { _, checkedId ->
+                Prefs.setGestureMode(
+                    this@MainActivity,
+                    if (checkedId == pointRadio.id) {
+                        Prefs.GestureMode.POINT
+                    } else {
+                        Prefs.GestureMode.PALM
+                    }
+                )
+                trialGate.reset()
+                trialPalmDetector.reset()
+                updateInstructions()
+            }
+        }
+        root.addView(modeGroup)
+        explanation(
+            root,
+            "تحريك الكف: افتح كفك وحرّك إيدك كلها بالاتجاه. تأشير بالسبابة: " +
+                "سبابة ممدودة وبقية الأصابع مطوية وثبات لحظة."
+        )
 
         val reverseSwitch = Switch(this).apply {
             text = "عكس الاتجاه"
@@ -405,10 +457,49 @@ class MainActivity : Activity(), LifecycleOwner {
         root.addView(holdSeek)
         explanation(
             root,
-            "شكد لازم تثبّت إشارتك قبل ما تقلّب. زوّدها إذا صارت تقليبات بالغلط، " +
+            "بنمط التأشير بس: شكد لازم تثبّت إشارتك قبل ما تقلّب. زوّدها إذا صارت تقليبات بالغلط، " +
                 "وقلّلها إذا حسيت الاستجابة بطيئة. الافتراضي 350 ملي ثانية."
         )
         updateHoldLabel()
+
+        root.addView(text("بلاطة الستارة", 17f).apply { setPadding(0, dp(16), 0, 0) })
+        explanation(
+            root,
+            "بلاطة «إيماءاتي» بالستارة تشغّل التقليب وتوقفه بضغطة. أندرويد ما " +
+                "يضيفها وحده: اضغط الزر جوّه واقبل الإضافة، أو يدوياً اسحب " +
+                "الستارة مرتين، اضغط تعديل (القلم)، واسحب بلاطة إيماءاتي لمكانها. " +
+                "ضغطة التشغيل تفتح التطبيق لحظة ويشتغل وحده، لأن أندرويد يمنع " +
+                "تشغيل الكاميرا من الستارة مباشرة، وضغطة الإيقاف توقفه بدون فتح."
+        )
+        root.addView(button("إضافة بلاطة إيماءاتي للستارة") { requestAddTile() })
+    }
+
+    private fun requestAddTile() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Toast.makeText(
+                this,
+                "اسحب الستارة مرتين، اضغط تعديل، واسحب بلاطة إيماءاتي لمكانها",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val manager = getSystemService(StatusBarManager::class.java)
+        manager?.requestAddTileService(
+            ComponentName(this, GestureTileService::class.java),
+            "إيماءاتي",
+            Icon.createWithResource(this, R.drawable.ic_stat_gesture),
+            { runnable -> runOnUiThread(runnable) }
+        ) { result ->
+            Toast.makeText(
+                this,
+                if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED) {
+                    "انضافت البلاطة للستارة ✓"
+                } else {
+                    "ما انضافت. جرّب يدوياً: الستارة مرتين، تعديل، اسحب بلاطة إيماءاتي"
+                },
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun updateHoldLabel() {
@@ -474,7 +565,7 @@ class MainActivity : Activity(), LifecycleOwner {
         }
         val analyzer = HandAnalyzer(
             context = this,
-            onDirection = { direction -> onTrialDirection(direction) },
+            onFrame = { frame -> onTrialFrame(frame) },
             onError = { message ->
                 runOnUiThread {
                     Toast.makeText(this, "التجربة وقفت: $message", Toast.LENGTH_LONG).show()
@@ -490,6 +581,7 @@ class MainActivity : Activity(), LifecycleOwner {
         }
         trialOn = true
         trialGate.reset()
+        trialPalmDetector.reset()
         trialContainer?.visibility = View.VISIBLE
         trialStatusView?.apply {
             visibility = View.VISIBLE
@@ -541,40 +633,71 @@ class MainActivity : Activity(), LifecycleOwner {
         trialAnalyzer?.close()
         trialAnalyzer = null
         trialGate.reset()
+        trialPalmDetector.reset()
         trialContainer?.visibility = View.GONE
         trialStatusView?.visibility = View.GONE
         refreshStatuses()
     }
 
-    private fun onTrialDirection(direction: Direction?) {
+    /** Instructions at the top follow the chosen gesture mode. */
+    private fun updateInstructions() {
+        instructionsView?.text = when (Prefs.gestureMode(this)) {
+            Prefs.GestureMode.PALM ->
+                "✋ افتح كفك كدام الكاميرا وحرّك إيدك كلها:\n" +
+                    "ليفوك للتالي، ليجوه للسابق، يمين لسحبة يمين، يسار لسحبة يسار.\n" +
+                    "حركة وحدة واضحة، وبعدها وقّف إيدك لحظة أو نزّلها قبل التقليبة الجاية."
+            Prefs.GestureMode.POINT ->
+                "☝️ للتالي: سبابتك ممدودة ليفوك وبقية أصابعك مطوية، وثبّتها لحظة.\n" +
+                    "👇 للسابق: اقلب إيدك وسبابتك ممدودة ليجوه وبقية أصابعك مطوية، وثبّتها لحظة.\n" +
+                    "👉 سحبة يمين، و👈 سحبة يسار: سبابتك ممدودة لليمين أو اليسار وبقية أصابعك مطوية.\n" +
+                    "وبين تقليبة وتقليبة بنفس الاتجاه، نزّل إيدك أو افتحها لحظة."
+        }
+    }
+
+    private fun onTrialFrame(frame: HandFrame) {
         val now = SystemClock.uptimeMillis()
-        val fired = trialGate.onFrame(direction, now, Prefs.holdMs(this))
+        val mode = Prefs.gestureMode(this)
+        val fired = when (mode) {
+            Prefs.GestureMode.PALM -> trialPalmDetector.onFrame(frame.palm, now)
+            Prefs.GestureMode.POINT ->
+                trialGate.onFrame(frame.pointing, now, Prefs.holdMs(this))
+        }
         runOnUiThread {
             if (!trialOn) return@runOnUiThread
             when {
                 fired == Direction.UP -> {
                     trialFiredUntil = now + 1500L
-                    trialStatusView?.text = "إشارة ليفوك ✓ — هنا راح يقلّب للالتالي"
+                    trialStatusView?.text = "ليفوك ✓ — هنا راح يقلّب للالتالي"
                 }
                 fired == Direction.DOWN -> {
                     trialFiredUntil = now + 1500L
-                    trialStatusView?.text = "إشارة ليجوه ✓ — هنا راح يرجع للسابق"
+                    trialStatusView?.text = "ليجوه ✓ — هنا راح يرجع للسابق"
                 }
                 fired == Direction.RIGHT -> {
                     trialFiredUntil = now + 1500L
-                    trialStatusView?.text = "إشارة يمين ✓ — هنا راح يسحب يمين"
+                    trialStatusView?.text = "يمين ✓ — هنا راح يسحب يمين"
                 }
                 fired == Direction.LEFT -> {
                     trialFiredUntil = now + 1500L
-                    trialStatusView?.text = "إشارة يسار ✓ — هنا راح يسحب يسار"
+                    trialStatusView?.text = "يسار ✓ — هنا راح يسحب يسار"
                 }
                 now >= trialFiredUntil -> {
-                    trialStatusView?.text = when (direction) {
-                        Direction.UP -> "إشارة ليفوك ✓"
-                        Direction.DOWN -> "إشارة ليجوه ✓"
-                        Direction.RIGHT -> "إشارة يمين ✓"
-                        Direction.LEFT -> "إشارة يسار ✓"
-                        null -> "ما شايف إشارة… أشر بسبابتك بس وبقية أصابعك مطوية"
+                    trialStatusView?.text = when (mode) {
+                        Prefs.GestureMode.PALM -> when {
+                            frame.palm?.open == true ->
+                                "شايف كفك ✋ حرّكه ليفوك أو ليجوه أو يمين أو يسار"
+                            frame.palm != null ->
+                                "شايف إيدك بس الكف مو مفتوح… افتح أصابعك"
+                            else -> "ما شايف إيد… ارفع كفك المفتوح كدام الكاميرا"
+                        }
+                        Prefs.GestureMode.POINT -> when (frame.pointing) {
+                            Direction.UP -> "إشارة ليفوك ✓"
+                            Direction.DOWN -> "إشارة ليجوه ✓"
+                            Direction.RIGHT -> "إشارة يمين ✓"
+                            Direction.LEFT -> "إشارة يسار ✓"
+                            null ->
+                                "ما شايف إشارة… أشر بسبابتك بس وبقية أصابعك مطوية"
+                        }
                     }
                 }
             }
@@ -614,7 +737,7 @@ class MainActivity : Activity(), LifecycleOwner {
         GestureService.start(this)
         Toast.makeText(
             this,
-            "اشتغل وضع التقليب ✓ روح لأي تطبيق وأشر ليفوك أو ليجوه",
+            "اشتغل وضع التقليب ✓ روح لأي تطبيق وحرّك كفك أو أشر",
             Toast.LENGTH_LONG
         ).show()
         refreshStatuses()
@@ -724,6 +847,17 @@ class MainActivity : Activity(), LifecycleOwner {
         root.addView(installUpdateBtn)
         restoreSavedUpdate()
         refreshUpdateButtons()
+        if (pendingAutostart) {
+            pendingAutostart = false
+            // Tile tap on Android 14+: start flip mode by itself, no
+            // second tap. If a permission is missing the permission
+            // section above is what the user needs, so just show it.
+            if (!GestureService.isRunning && hasCameraPermission() &&
+                SwipeAccessibilityService.isEnabled(this)
+            ) {
+                toggleFlipMode()
+            }
+        }
     }
 
     /** After reopening the app, surface a saved partial/complete download. */
@@ -1217,6 +1351,8 @@ class MainActivity : Activity(), LifecycleOwner {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     companion object {
+        /** Tile tap asks the app to start flip mode by itself. */
+        const val EXTRA_AUTOSTART = "com.imaati.extra.AUTOSTART"
         private const val REQUEST_CAMERA = 2001
         private const val REQUEST_NOTIFICATIONS = 2002
         private const val STATE_AUTO_HANDLED = "auto_update_handled"

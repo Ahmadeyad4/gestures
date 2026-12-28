@@ -196,3 +196,142 @@ class GestureGate {
         const val GAP_MS = 200L
     }
 }
+
+/** Palm centre (user-perspective coordinates) and whether it is open. */
+class PalmState(val centerX: Float, val centerY: Float, val open: Boolean)
+
+/**
+ * Palm centre from the wrist and knuckles, and whether the palm is
+ * open (at least three fingers extended). Null when no hand of a
+ * readable size is there. Coordinates are already mirrored into the
+ * user's point of view by HandAnalyzer, so centre movement right
+ * is the user's right.
+ */
+fun palmState(xs: FloatArray, ys: FloatArray): PalmState? {
+    if (xs.size < 21 || ys.size < 21) return null
+    fun dist(a: Int, b: Int): Float = hypot(xs[a] - xs[b], ys[a] - ys[b])
+    val palm = dist(0, 9)
+    if (palm < 0.07f || palm > 0.55f) return null
+    val knuckles = intArrayOf(0, 5, 9, 13, 17)
+    val cx = knuckles.sumOf { xs[it].toDouble() }.toFloat() / knuckles.size
+    val cy = knuckles.sumOf { ys[it].toDouble() }.toFloat() / knuckles.size
+    var extended = 0
+    for ((tip, pip) in listOf(8 to 6, 12 to 10, 16 to 14, 20 to 18)) {
+        if (dist(tip, 0) > dist(pip, 0) * 1.12f) extended++
+    }
+    return PalmState(cx, cy, extended >= 3)
+}
+
+/**
+ * Air-swipe with the whole open palm: the palm centre must travel
+ * at least [DIST] of the frame within [WINDOW_MS], clearly along
+ * one axis, and the flip fires in the direction of travel. Slow
+ * drift never reaches the distance inside the window, and a
+ * diagonal travel is rejected.
+ *
+ * After firing, the detector disarms until the hand stops moving
+ * for [STILL_MS] or leaves/closes for [ABSENT_MS] (and the
+ * cooldown passes). That is what stops the hand's return stroke —
+ * lowering the palm after raising it — from firing the opposite
+ * flip: the return is movement, so it never rearms mid-stroke.
+ */
+class PalmSwipeDetector {
+
+    private data class Sample(val atMs: Long, val x: Float, val y: Float)
+
+    private val history = ArrayDeque<Sample>()
+    private var armed = true
+    private var lastFiredAt = Long.MIN_VALUE / 2
+    private var stillSince: Long? = null
+    private var absentSince: Long? = null
+    private var lastX = 0f
+    private var lastY = 0f
+    private var hasLast = false
+
+    fun onFrame(palm: PalmState?, nowMs: Long): Direction? {
+        if (palm == null || !palm.open) {
+            if (absentSince == null) absentSince = nowMs
+            if (nowMs - absentSince!! >= ABSENT_MS) {
+                armed = true
+                history.clear()
+                stillSince = null
+            }
+            hasLast = false
+            return null
+        }
+        absentSince = null
+        val x = palm.centerX
+        val y = palm.centerY
+        if (hasLast && hypot(x - lastX, y - lastY) < STILL_EPS) {
+            if (stillSince == null) stillSince = nowMs
+        } else {
+            stillSince = null
+        }
+        lastX = x
+        lastY = y
+        hasLast = true
+
+        if (!armed) {
+            val still = stillSince
+            if (still != null && nowMs - still >= STILL_MS &&
+                nowMs - lastFiredAt >= COOLDOWN_MS
+            ) {
+                armed = true
+                history.clear()
+                history.addLast(Sample(nowMs, x, y))
+            }
+            return null
+        }
+
+        history.addLast(Sample(nowMs, x, y))
+        while (history.isNotEmpty() && nowMs - history.first().atMs > WINDOW_MS) {
+            history.removeFirst()
+        }
+        val start = history.first()
+        val dx = x - start.x
+        val dy = y - start.y
+        if (maxOf(abs(dx), abs(dy)) < DIST) return null
+        val direction = when {
+            abs(dy) >= abs(dx) * RATIO -> if (dy < 0f) Direction.UP else Direction.DOWN
+            abs(dx) >= abs(dy) * RATIO -> if (dx > 0f) Direction.RIGHT else Direction.LEFT
+            else -> return null
+        }
+        if (nowMs - lastFiredAt < COOLDOWN_MS) return null
+        lastFiredAt = nowMs
+        armed = false
+        history.clear()
+        stillSince = null
+        return direction
+    }
+
+    fun reset() {
+        history.clear()
+        armed = true
+        stillSince = null
+        absentSince = null
+        hasLast = false
+    }
+
+    companion object {
+        /** Travel window: the distance must be covered this fast. */
+        const val WINDOW_MS = 700L
+
+        /** Minimum palm-centre travel, as a share of the frame. */
+        const val DIST = 0.16f
+
+        /** One axis must dominate the other by this much. */
+        const val RATIO = 1.6f
+
+        /** Minimum time between two flips. */
+        const val COOLDOWN_MS = 900L
+
+        /** Hand still this long rearms after a flip. */
+        const val STILL_MS = 500L
+
+        /** Per-frame movement below this counts as still. */
+        const val STILL_EPS = 0.02f
+
+        /** Hand gone or closed this long rearms after a flip. */
+        const val ABSENT_MS = 300L
+    }
+}
