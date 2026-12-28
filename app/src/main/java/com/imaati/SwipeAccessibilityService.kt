@@ -33,17 +33,26 @@ class SwipeAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * One vertical swipe through the middle of the screen.
-     * [up] = swipe up (next), otherwise swipe down (previous).
+     * One swipe through the middle of the screen, in [direction]:
+     * up = next, down = previous, left/right = a horizontal swipe
+     * the same way (photos, stories). The horizontal stroke spans
+     * the same share of the width as the vertical one does of the
+     * height, at the same duration, so paging apps read it as one
+     * deliberate page turn rather than a drag.
      */
-    fun swipe(up: Boolean): Boolean {
+    fun swipe(direction: Direction): Boolean {
         val metrics = resources.displayMetrics
-        val x = metrics.widthPixels / 2f
-        val startY = if (up) metrics.heightPixels * 0.72f else metrics.heightPixels * 0.28f
-        val endY = if (up) metrics.heightPixels * 0.28f else metrics.heightPixels * 0.72f
+        val w = metrics.widthPixels.toFloat()
+        val h = metrics.heightPixels.toFloat()
+        val (startX, startY, endX, endY) = when (direction) {
+            Direction.UP -> floatArrayOf(w / 2f, h * 0.72f, w / 2f, h * 0.28f)
+            Direction.DOWN -> floatArrayOf(w / 2f, h * 0.28f, w / 2f, h * 0.72f)
+            Direction.LEFT -> floatArrayOf(w * 0.78f, h / 2f, w * 0.22f, h / 2f)
+            Direction.RIGHT -> floatArrayOf(w * 0.22f, h / 2f, w * 0.78f, h / 2f)
+        }
         val path = Path().apply {
-            moveTo(x, startY)
-            lineTo(x, endY)
+            moveTo(startX, startY)
+            lineTo(endX, endY)
         }
         val stroke = GestureDescription.StrokeDescription(path, 0L, SWIPE_DURATION_MS)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()

@@ -141,9 +141,10 @@ class GestureService : Service(), LifecycleOwner {
             SystemClock.uptimeMillis(),
             Prefs.holdMs(this)
         ) ?: return
-        // Default: point up = swipe up (next). The reverse setting
-        // flips both directions.
-        val swipeUp = (fired == Direction.UP) xor Prefs.reverseDirection(this)
+        // Gesture direction = swipe direction (point right, swipe
+        // right). The reverse setting flips all four.
+        val swipeDirection =
+            if (Prefs.reverseDirection(this)) fired.opposite() else fired
         val service = SwipeAccessibilityService.instance
         if (service == null) {
             Handler(Looper.getMainLooper()).post {
@@ -155,7 +156,7 @@ class GestureService : Service(), LifecycleOwner {
             }
             return
         }
-        if (service.swipe(swipeUp) && Prefs.vibrateOnFlip(this)) {
+        if (service.swipe(swipeDirection) && Prefs.vibrateOnFlip(this)) {
             vibrate()
         }
     }
@@ -206,7 +207,7 @@ class GestureService : Service(), LifecycleOwner {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_gesture)
             .setContentTitle("إيماءاتي شغال")
-            .setContentText("الكاميرا الأمامية تراقب إشارتك: أشر ليفوك للالتالي، وليجوه للسابق. التصوير ما ينحفظ ولا يروح لأي مكان.")
+            .setContentText("الكاميرا الأمامية تراقب إشارتك: ☝️ للتالي، 👇 للسابق، 👉 سحبة يمين، 👈 سحبة يسار. التصوير ما ينحفظ ولا يروح لأي مكان.")
             .setContentIntent(openIntent)
             .setOngoing(true)
             .addAction(

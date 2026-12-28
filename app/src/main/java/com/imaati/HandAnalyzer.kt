@@ -61,7 +61,16 @@ class HandAnalyzer(
                     null
                 } else {
                     val points = hands[0]
-                    val xs = FloatArray(points.size) { points[it].x() }
+                    // Mirror x into the user's point of view. CameraX
+                    // analysis frames from the front camera are NOT
+                    // mirrored (only the preview is): the user facing
+                    // the phone and pointing to their own right points
+                    // toward image-left, exactly like facing another
+                    // person. Flipping x here means dx > 0 is the
+                    // user's right, matching what they see in the
+                    // mirrored trial preview. Distances and y are
+                    // unaffected.
+                    val xs = FloatArray(points.size) { 1f - points[it].x() }
                     val ys = FloatArray(points.size) { points[it].y() }
                     GestureClassifier.classify(xs, ys)
                 }
@@ -115,8 +124,9 @@ class HandAnalyzer(
      * RGBA_8888 frame to an upright Bitmap. Rows are copied one by
      * one because the plane's row stride may pad past the width, and
      * the sensor rotation is applied so "up" in the image is up in
-     * the real world. No mirroring: vertical direction is the same
-     * either way, which is all the classifier reads.
+     * the real world. The bitmap itself stays unmirrored; the
+     * landmark x coordinates are mirrored into the user's point of
+     * view where they are read, above.
      */
     private fun ImageProxy.toUprightBitmap(): Bitmap {
         val plane = planes[0]

@@ -191,8 +191,10 @@ class MainActivity : Activity(), LifecycleOwner {
 
         root.addView(text("إيماءاتي", 28f, bold = true))
         root.addView(text(
-            "أشر بسبابتك ليفوك كدام الكاميرا الأمامية فيقلّب للالتالي، " +
-                "وليجوه للسابق، بكل التطبيقات وبدون ما تلمس الهاتف.",
+            "☝️ للتالي: سبابتك ممدودة ليفوك وبقية أصابعك مطوية، وثبّتها لحظة.\n" +
+                "👇 للسابق: اقلب إيدك وسبابتك ممدودة ليجوه وبقية أصابعك مطوية، وثبّتها لحظة.\n" +
+                "👉 سحبة يمين، و👈 سحبة يسار: سبابتك ممدودة لليمين أو اليسار وبقية أصابعك مطوية.\n" +
+                "وبين تقليبة وتقليبة بنفس الاتجاه، نزّل إيدك أو افتحها لحظة.",
             16f
         ).apply { setPadding(0, dp(6), 0, 0) })
         root.addView(text(
@@ -294,7 +296,9 @@ class MainActivity : Activity(), LifecycleOwner {
         explanation(
             root,
             "جرّب إشارتك هنا أولاً: تشوف الكاميرا وشنو دا ينكشف، بدون تقليب فعلي. " +
-                "أشر بسبابتك بس وبقية أصابعك مطوية، وخلي الهاتف ثابت وكدامك."
+                "☝️ سبابة ليفوك للتالي، 👇 اقلب إيدك وسبابتك ليجوه للسابق، " +
+                "👉 يمين و👈 يسار لسحبة بنفس الاتجاه. بقية أصابعك مطوية " +
+                "بكل الحالات وثبّت الإشارة لحظة، وخلي الهاتف ثابت وكدامك."
         )
         trialBtn = button("تشغيل التجربة") {
             if (trialOn) stopTrial() else startTrial()
@@ -358,7 +362,7 @@ class MainActivity : Activity(), LifecycleOwner {
         root.addView(reverseSwitch)
         explanation(
             root,
-            "مطفّي: تأشير ليفوك يقلّب للالتالي. مشغّل: تأشير ليفوك يرجع للسابق، وليجوه للالتالي."
+            "مطفّي: اتجاه إشارتك هو اتجاه السحبة. مشغّل: تنعكس الاتجاهات الأربعة كلها، ليفوك يرجع للسابق ويمين يصير سحبة يسار."
         )
 
         val vibrateSwitch = Switch(this).apply {
@@ -556,10 +560,20 @@ class MainActivity : Activity(), LifecycleOwner {
                     trialFiredUntil = now + 1500L
                     trialStatusView?.text = "إشارة ليجوه ✓ — هنا راح يرجع للسابق"
                 }
+                fired == Direction.RIGHT -> {
+                    trialFiredUntil = now + 1500L
+                    trialStatusView?.text = "إشارة يمين ✓ — هنا راح يسحب يمين"
+                }
+                fired == Direction.LEFT -> {
+                    trialFiredUntil = now + 1500L
+                    trialStatusView?.text = "إشارة يسار ✓ — هنا راح يسحب يسار"
+                }
                 now >= trialFiredUntil -> {
                     trialStatusView?.text = when (direction) {
                         Direction.UP -> "إشارة ليفوك ✓"
                         Direction.DOWN -> "إشارة ليجوه ✓"
+                        Direction.RIGHT -> "إشارة يمين ✓"
+                        Direction.LEFT -> "إشارة يسار ✓"
                         null -> "ما شايف إشارة… أشر بسبابتك بس وبقية أصابعك مطوية"
                     }
                 }
