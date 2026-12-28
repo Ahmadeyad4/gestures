@@ -1,1 +1,92 @@
-1
+name: Build and release APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      # The hand-landmark model is not committed to the repo; fetch
+      # it from Google's official MediaPipe model storage (pinned
+      # version 1) into assets before building.
+      - name: Download hand landmarker model
+        run: |
+          mkdir -p app/src/main/assets
+          curl -fL --retry 3 -o app/src/main/assets/hand_landmarker.task \
+            https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+          ls -lh app/src/main/assets/hand_landmarker.task
+
+      # Fixed signing key for every release, so updates install over
+      # the old version. The keystore lives in the repo only in
+      # encrypted form (signing/release.jks.enc); the password is the
+      # KEYSTORE_PASSWORD repository secret and never appears here.
+      # First run generates the key once, encrypts it and commits the
+      # encrypted file back ([skip ci] so it does not retrigger).
+      - name: Prepare fixed signing key
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Missing KEYSTORE_PASSWORD secret. Add it in Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          if [ -f signing/release.jks.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -in signing/release.jks.enc -out /tmp/release.jks -pass env:KEYSTORE_PASSWORD
+            echo "Decrypted existing signing key."
+          else
+            keytool -genkeypair -keystore /tmp/release.jks \
+              -storepass "$KEYSTORE_PASSWORD" -keypass "$KEYSTORE_PASSWORD" \
+              -alias imaati -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Imaati"
+            mkdir -p signing
+            openssl enc -aes-256-cbc -pbkdf2 -salt -in /tmp/release.jks -out signing/release.jks.enc -pass env:KEYSTORE_PASSWORD
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add signing/release.jks.enc
+            git commit -m "Add encrypted signing keystore [skip ci]"
+            git push
+            echo "Generated the fixed signing key and committed it encrypted."
+          fi
+          keytool -list -v -keystore /tmp/release.jks -storepass "$KEYSTORE_PASSWORD" -alias imaati | grep -iE "SHA-?256" || true
+          echo "KEYSTORE_PATH=/tmp/release.jks" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=imaati" >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: gradle assembleRelease --no-daemon -PversionCode=${{ github.run_number }}
+
+      - name: Rename APK
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/Imaati.apk
+          ls -la dist
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: إيماءاتي v${{ github.run_number }}
+          files: dist/Imaati.apk
+          body: |
+            تطبيق إيماءاتي — نزّل Imaati.apk وثبّته.
+            أشر بسبابتك ليفوك كدام الكاميرا الأمامية فيقلّب للالتالي، وليجوه للسابق، بكل التطبيقات. التعرف على اليد يصير على الهاتف نفسه والتصوير ما ينحفظ ولا يروح لأي مكان.
