@@ -48,7 +48,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * إيماءاتي — move an open palm (or point) at the front camera to
+ * إيماءاتي — flick a fist open (or move a palm / point) at the front camera to
  * flip in other apps. This screen: permission status, an in-app trial with camera
  * preview (no real flipping), start/stop for flip mode, settings,
  * and in-app updates. Plain Views, Arabic RTL.
@@ -77,6 +77,7 @@ class MainActivity : Activity(), LifecycleOwner {
     private var trialProvider: ProcessCameraProvider? = null
     private val trialGate = GestureGate()
     private val trialPalmDetector = PalmSwipeDetector()
+    private val trialFlickDetector = FistFlickDetector()
     private var instructionsView: TextView? = null
     @Volatile private var trialFiredUntil = 0L
 
@@ -309,8 +310,8 @@ class MainActivity : Activity(), LifecycleOwner {
         explanation(
             root,
             "جرّب إشارتك هنا أولاً: تشوف الكاميرا وشنو دا ينكشف، بدون تقليب فعلي. " +
-                "بالنمط المختار بالإعدادات: حرّك كفك المفتوح، أو أشر بسبابتك " +
-                "وبقية أصابعك مطوية وثبّت لحظة. خلي الهاتف ثابت وكدامك."
+                "بالنمط المختار بالإعدادات: سوِّ قبضة وافتحها بنفضة بالاتجاه، أو حرّك " +
+                "كفك المفتوح، أو أشر بسبابتك وثبّت لحظة. خلي الهاتف ثابت وكدامك."
         )
         trialBtn = button("تشغيل التجربة") {
             if (trialOn) stopTrial() else startTrial()
@@ -360,6 +361,10 @@ class MainActivity : Activity(), LifecycleOwner {
         sectionTitle(root, "الإعدادات")
 
         root.addView(text("نمط الإيماء", 17f).apply { setPadding(0, dp(8), 0, 0) })
+        val flickRadio = RadioButton(this).apply {
+            text = "✊🖐️ نفضة الكف (قبضة تنفتح)"
+            textSize = 17f
+        }
         val palmRadio = RadioButton(this).apply {
             text = "✋ تحريك الكف"
             textSize = 17f
@@ -369,33 +374,36 @@ class MainActivity : Activity(), LifecycleOwner {
             textSize = 17f
         }
         val modeGroup = RadioGroup(this).apply {
+            addView(flickRadio)
             addView(palmRadio)
             addView(pointRadio)
             check(
-                if (Prefs.gestureMode(this@MainActivity) == Prefs.GestureMode.POINT) {
-                    pointRadio.id
-                } else {
-                    palmRadio.id
+                when (Prefs.gestureMode(this@MainActivity)) {
+                    Prefs.GestureMode.POINT -> pointRadio.id
+                    Prefs.GestureMode.PALM -> palmRadio.id
+                    Prefs.GestureMode.FLICK -> flickRadio.id
                 }
             )
             setOnCheckedChangeListener { _, checkedId ->
                 Prefs.setGestureMode(
                     this@MainActivity,
-                    if (checkedId == pointRadio.id) {
-                        Prefs.GestureMode.POINT
-                    } else {
-                        Prefs.GestureMode.PALM
+                    when (checkedId) {
+                        pointRadio.id -> Prefs.GestureMode.POINT
+                        palmRadio.id -> Prefs.GestureMode.PALM
+                        else -> Prefs.GestureMode.FLICK
                     }
                 )
                 trialGate.reset()
                 trialPalmDetector.reset()
+                trialFlickDetector.reset()
                 updateInstructions()
             }
         }
         root.addView(modeGroup)
         explanation(
             root,
-            "تحريك الكف: افتح كفك وحرّك إيدك كلها بالاتجاه. تأشير بالسبابة: " +
+            "نفضة الكف: قبضة مسدودة تنفتح بنفضة بالاتجاه، وبعد كل مرة ارجع قبضة. " +
+                "تحريك الكف: افتح كفك وحرّك إيدك كلها بالاتجاه. تأشير بالسبابة: " +
                 "سبابة ممدودة وبقية الأصابع مطوية وثبات لحظة."
         )
 
@@ -582,6 +590,7 @@ class MainActivity : Activity(), LifecycleOwner {
         trialOn = true
         trialGate.reset()
         trialPalmDetector.reset()
+        trialFlickDetector.reset()
         trialContainer?.visibility = View.VISIBLE
         trialStatusView?.apply {
             visibility = View.VISIBLE
@@ -634,6 +643,7 @@ class MainActivity : Activity(), LifecycleOwner {
         trialAnalyzer = null
         trialGate.reset()
         trialPalmDetector.reset()
+        trialFlickDetector.reset()
         trialContainer?.visibility = View.GONE
         trialStatusView?.visibility = View.GONE
         refreshStatuses()
@@ -642,6 +652,10 @@ class MainActivity : Activity(), LifecycleOwner {
     /** Instructions at the top follow the chosen gesture mode. */
     private fun updateInstructions() {
         instructionsView?.text = when (Prefs.gestureMode(this)) {
+            Prefs.GestureMode.FLICK ->
+                "✊ سوِّ قبضة كدام الكاميرا، بعدين افتح كفك بنفضة بالاتجاه:\n" +
+                    "تنفتح ليفوك للتالي، تنفتح ليجوه للسابق، وتنفتح يمين ويسار لسحبة بنفس الاتجاه.\n" +
+                    "الكف ما يحتاج يبقى مفتوحاً: بعد كل مرة ارجع قبضة، وافتحها من جديد للتقليبة الجاية."
             Prefs.GestureMode.PALM ->
                 "✋ افتح كفك كدام الكاميرا وحرّك إيدك كلها:\n" +
                     "ليفوك للتالي، ليجوه للسابق، يمين لسحبة يمين، يسار لسحبة يسار.\n" +
@@ -658,6 +672,7 @@ class MainActivity : Activity(), LifecycleOwner {
         val now = SystemClock.uptimeMillis()
         val mode = Prefs.gestureMode(this)
         val fired = when (mode) {
+            Prefs.GestureMode.FLICK -> trialFlickDetector.onFrame(frame.palm, now)
             Prefs.GestureMode.PALM -> trialPalmDetector.onFrame(frame.palm, now)
             Prefs.GestureMode.POINT ->
                 trialGate.onFrame(frame.pointing, now, Prefs.holdMs(this))
@@ -667,22 +682,32 @@ class MainActivity : Activity(), LifecycleOwner {
             when {
                 fired == Direction.UP -> {
                     trialFiredUntil = now + 1500L
-                    trialStatusView?.text = "ليفوك ✓ — هنا راح يقلّب للالتالي"
+                    trialStatusView?.text = if (mode == Prefs.GestureMode.FLICK) "انفتحت ليفوك ✓ — هنا راح يقلّب للالتالي" else "ليفوك ✓ — هنا راح يقلّب للالتالي"
                 }
                 fired == Direction.DOWN -> {
                     trialFiredUntil = now + 1500L
-                    trialStatusView?.text = "ليجوه ✓ — هنا راح يرجع للسابق"
+                    trialStatusView?.text = if (mode == Prefs.GestureMode.FLICK) "انفتحت ليجوه ✓ — هنا راح يرجع للسابق" else "ليجوه ✓ — هنا راح يرجع للسابق"
                 }
                 fired == Direction.RIGHT -> {
                     trialFiredUntil = now + 1500L
-                    trialStatusView?.text = "يمين ✓ — هنا راح يسحب يمين"
+                    trialStatusView?.text = if (mode == Prefs.GestureMode.FLICK) "انفتحت يمين ✓ — هنا راح يسحب يمين" else "يمين ✓ — هنا راح يسحب يمين"
                 }
                 fired == Direction.LEFT -> {
                     trialFiredUntil = now + 1500L
-                    trialStatusView?.text = "يسار ✓ — هنا راح يسحب يسار"
+                    trialStatusView?.text = if (mode == Prefs.GestureMode.FLICK) "انفتحت يسار ✓ — هنا راح يسحب يسار" else "يسار ✓ — هنا راح يسحب يسار"
                 }
                 now >= trialFiredUntil -> {
                     trialStatusView?.text = when (mode) {
+                        Prefs.GestureMode.FLICK -> when (trialFlickDetector.seen) {
+                            FistFlickDetector.Seen.FIST ->
+                                "شايف قبضة ✊ هسه افتحها بنفضة ليفوك أو ليجوه أو يمين أو يسار"
+                            FistFlickDetector.Seen.OPEN ->
+                                "كفك مفتوح 🖐️ ارجع قبضة حتى تجهز للتقليبة الجاية"
+                            FistFlickDetector.Seen.OTHER ->
+                                "شايف إيدك… سوِّ قبضة مسدودة ✊ أولاً"
+                            FistFlickDetector.Seen.NO_HAND ->
+                                "ما شايف إيد… ارفع قبضتك ✊ كدام الكاميرا"
+                        }
                         Prefs.GestureMode.PALM -> when {
                             frame.palm?.open == true ->
                                 "شايف كفك ✋ حرّكه ليفوك أو ليجوه أو يمين أو يسار"
@@ -737,7 +762,7 @@ class MainActivity : Activity(), LifecycleOwner {
         GestureService.start(this)
         Toast.makeText(
             this,
-            "اشتغل وضع التقليب ✓ روح لأي تطبيق وحرّك كفك أو أشر",
+            "اشتغل وضع التقليب ✓ روح لأي تطبيق وافتح قبضتك بنفضة بالاتجاه",
             Toast.LENGTH_LONG
         ).show()
         refreshStatuses()

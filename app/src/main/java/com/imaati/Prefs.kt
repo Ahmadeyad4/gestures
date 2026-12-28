@@ -13,7 +13,10 @@ object Prefs {
     private const val KEY_HOLD_MS = "hold_ms"
     private const val KEY_VIBRATE = "vibrate_on_flip"
     private const val KEY_AUTO_UPDATE = "auto_update"
-    private const val KEY_GESTURE_MODE = "gesture_mode"
+    // v2 key: the old key's saved value (or its old palm-move
+    // default) must not cover the new fist-flick default on
+    // existing installs, so the mode starts fresh from this key.
+    private const val KEY_GESTURE_MODE = "gesture_mode_v2"
 
     const val HOLD_MIN_MS = 100
     const val HOLD_MAX_MS = 1000
@@ -63,23 +66,34 @@ object Prefs {
         prefs(context).edit().putBoolean(KEY_AUTO_UPDATE, value).apply()
     }
 
-    /** How a flip is gestured: moving the whole open palm, or pointing. */
-    enum class GestureMode { PALM, POINT }
+    /**
+     * How a flip is gestured: a fist flicking open, moving the whole
+     * open palm, or pointing with the index finger.
+     */
+    enum class GestureMode { FLICK, PALM, POINT }
 
     /**
-     * Default is moving the open palm (the owner's chosen way);
-     * pointing with the index finger stays as the alternative.
+     * Default is the fist flick (the owner's chosen way: closed fist
+     * opens with a flick in the direction, no holding the palm open
+     * and moving it); the other two stay as alternatives.
      */
     fun gestureMode(context: Context): GestureMode =
-        if (prefs(context).getString(KEY_GESTURE_MODE, null) == "point") {
-            GestureMode.POINT
-        } else {
-            GestureMode.PALM
+        when (prefs(context).getString(KEY_GESTURE_MODE, null)) {
+            "point" -> GestureMode.POINT
+            "palm" -> GestureMode.PALM
+            else -> GestureMode.FLICK
         }
 
     fun setGestureMode(context: Context, mode: GestureMode) {
         prefs(context).edit()
-            .putString(KEY_GESTURE_MODE, if (mode == GestureMode.POINT) "point" else "palm")
+            .putString(
+                KEY_GESTURE_MODE,
+                when (mode) {
+                    GestureMode.POINT -> "point"
+                    GestureMode.PALM -> "palm"
+                    GestureMode.FLICK -> "flick"
+                }
+            )
             .apply()
     }
 }

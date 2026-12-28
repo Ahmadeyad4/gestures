@@ -39,6 +39,7 @@ class GestureService : Service(), LifecycleOwner {
 
     private val gate = GestureGate()
     private val palmDetector = PalmSwipeDetector()
+    private val flickDetector = FistFlickDetector()
     private var analyzer: HandAnalyzer? = null
     private var cameraProvider: ProcessCameraProvider? = null
     private var started = false
@@ -82,6 +83,7 @@ class GestureService : Service(), LifecycleOwner {
         analyzer = null
         gate.reset()
         palmDetector.reset()
+        flickDetector.reset()
         registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         super.onDestroy()
     }
@@ -142,6 +144,7 @@ class GestureService : Service(), LifecycleOwner {
     private fun onFrame(frame: HandFrame) {
         val now = SystemClock.uptimeMillis()
         val fired = when (Prefs.gestureMode(this)) {
+            Prefs.GestureMode.FLICK -> flickDetector.onFrame(frame.palm, now)
             Prefs.GestureMode.PALM -> palmDetector.onFrame(frame.palm, now)
             Prefs.GestureMode.POINT ->
                 gate.onFrame(frame.pointing, now, Prefs.holdMs(this))
@@ -212,7 +215,7 @@ class GestureService : Service(), LifecycleOwner {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_gesture)
             .setContentTitle("إيماءاتي شغال")
-            .setContentText("الكاميرا الأمامية تراقب إيدك: حرّك كفك المفتوح ليفوك للتالي، ليجوه للسابق، يمين ويسار لسحبة بنفس الاتجاه. التصوير ما ينحفظ ولا يروح لأي مكان.")
+            .setContentText("الكاميرا الأمامية تراقب إيدك: سوِّ قبضة وافتحها بنفضة بالاتجاه اللي تريده، وبعد كل مرة ارجع قبضة. التصوير ما ينحفظ ولا يروح لأي مكان.")
             .setContentIntent(openIntent)
             .setOngoing(true)
             .addAction(

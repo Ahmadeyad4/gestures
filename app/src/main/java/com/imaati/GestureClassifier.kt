@@ -197,14 +197,29 @@ class GestureGate {
     }
 }
 
-/** Palm centre (user-perspective coordinates) and whether it is open. */
-class PalmState(val centerX: Float, val centerY: Float, val open: Boolean)
+/**
+ * Palm centre (user-perspective coordinates), whether it is open or
+ * a fist, where the fingertips are, and which way the fingers point
+ * from the wrist.
+ */
+class PalmState(
+    val centerX: Float,
+    val centerY: Float,
+    val open: Boolean,
+    val fist: Boolean,
+    val tipX: Float,
+    val tipY: Float,
+    val fingerDirX: Float,
+    val fingerDirY: Float
+)
 
 /**
- * Palm centre from the wrist and knuckles, and whether the palm is
- * open (at least three fingers extended). Null when no hand of a
- * readable size is there. Coordinates are already mirrored into the
- * user's point of view by HandAnalyzer, so centre movement right
+ * Palm centre from the wrist and knuckles, whether the palm is open
+ * (at least three fingers extended) or a fist (at least three
+ * fingers folded tight and none extended), the fingertip centroid,
+ * and the finger direction (tip centroid minus wrist). Null when no
+ * hand of a readable size is there. Coordinates are already mirrored
+ * into the user's point of view by HandAnalyzer, so movement right
  * is the user's right.
  */
 fun palmState(xs: FloatArray, ys: FloatArray): PalmState? {
@@ -216,10 +231,154 @@ fun palmState(xs: FloatArray, ys: FloatArray): PalmState? {
     val cx = knuckles.sumOf { xs[it].toDouble() }.toFloat() / knuckles.size
     val cy = knuckles.sumOf { ys[it].toDouble() }.toFloat() / knuckles.size
     var extended = 0
+    var folded = 0
     for ((tip, pip) in listOf(8 to 6, 12 to 10, 16 to 14, 20 to 18)) {
         if (dist(tip, 0) > dist(pip, 0) * 1.12f) extended++
+        if (dist(tip, 0) < dist(pip, 0) * 1.04f) folded++
     }
-    return PalmState(cx, cy, extended >= 3)
+    val tips = intArrayOf(8, 12, 16, 20)
+    val tipX = tips.sumOf { xs[it].toDouble() }.toFloat() / tips.size
+    val tipY = tips.sumOf { ys[it].toDouble() }.toFloat() / tips.size
+    return PalmState(
+        cx, cy,
+        open = extended >= 3,
+        fist = folded >= 3 && extended == 0,
+        tipX = tipX,
+        tipY = tipY,
+        fingerDirX = tipX - xs[0],
+        fingerDirY = tipY - ys[0]
+    )
+}
+
+/**
+ * Fist flick: the gesture is a closed fist opening with a flick in
+ * a direction — fist opens upward = next, opens downward =
+ * previous, and so on right and left. The palm does not stay open
+ * and move; opening is the gesture, and the hand must return to a
+ * fist before the next one can fire.
+ *
+ * A stable fist (seen for [FIST_STABLE_MS]) arms the detector and
+ * records where the palm centre and fingertips are. If the palm
+ * then opens within [OPEN_WINDOW_MS] of the last fist frame, the
+ * direction comes from a composite vector: how far the fingertips
+ * travelled while opening, plus the palm centre's own movement,
+ * plus a share of the direction the extended fingers point from
+ * the wrist. One axis must dominate ([RATIO]) and the actual
+ * travel (fingertips + centre, without the finger-direction share)
+ * must clear [MIN_TRAVEL], so a slow open, an open toward the
+ * camera with no clear direction, and a diagonal open never fire.
+ * Closing (open to fist) never fires; it only rearms. An open palm
+ * moving around never fires either, because only the fist-to-open
+ * transition counts.
+ */
+class FistFlickDetector {
+
+    /** What the detector currently sees, for the trial screen. */
+    enum class Seen { NO_HAND, FIST, OPEN, OTHER }
+
+    var seen: Seen = Seen.NO_HAND
+        private set
+
+    private var fistSince: Long? = null
+    private var lastFistAt = 0L
+    private var fistCenterX = 0f
+    private var fistCenterY = 0f
+    private var fistTipX = 0f
+    private var fistTipY = 0f
+    private var armed = false
+    private var lastFiredAt = Long.MIN_VALUE / 2
+
+    fun onFrame(palm: PalmState?, nowMs: Long): Direction? {
+        if (palm == null) {
+            seen = Seen.NO_HAND
+            fistSince = null
+            armed = false
+            return null
+        }
+        if (palm.fist) {
+            seen = Seen.FIST
+            if (fistSince == null) fistSince = nowMs
+            // Baseline tracks the latest fist frame, so a fist that
+            // drifts before flicking measures from where it flicked.
+            fistCenterX = palm.centerX
+            fistCenterY = palm.centerY
+            fistTipX = palm.tipX
+            fistTipY = palm.tipY
+            lastFistAt = nowMs
+            if (nowMs - fistSince!! >= FIST_STABLE_MS) armed = true
+            return null
+        }
+        if (!palm.open) {
+            // Half-open: the flick is in flight. Keep the arm for a
+            // short window; a hand stuck half-open disarms and must
+            // make a fist again.
+            seen = Seen.OTHER
+            fistSince = null
+            if (nowMs - lastFistAt > OPEN_WINDOW_MS + HALF_OPEN_GRACE_MS) {
+                armed = false
+            }
+            return null
+        }
+        seen = Seen.OPEN
+        fistSince = null
+        if (!armed) return null
+        armed = false
+        // Slow open: too long between the last fist frame and open.
+        if (nowMs - lastFistAt > OPEN_WINDOW_MS) return null
+        if (nowMs - lastFiredAt < COOLDOWN_MS) return null
+
+        val tipTravelX = palm.tipX - fistTipX
+        val tipTravelY = palm.tipY - fistTipY
+        val moveX = palm.centerX - fistCenterX
+        val moveY = palm.centerY - fistCenterY
+        val travelX = tipTravelX + moveX * MOVE_WEIGHT
+        val travelY = tipTravelY + moveY * MOVE_WEIGHT
+        // Real travel must be clear on its own; the finger-direction
+        // share below only helps pick the axis, it cannot create a
+        // gesture out of opening in place toward the camera.
+        if (maxOf(abs(travelX), abs(travelY)) < MIN_TRAVEL) return null
+        val vx = travelX + palm.fingerDirX * FINGER_DIR_WEIGHT
+        val vy = travelY + palm.fingerDirY * FINGER_DIR_WEIGHT
+        val direction = when {
+            abs(vy) >= abs(vx) * RATIO -> if (vy < 0f) Direction.UP else Direction.DOWN
+            abs(vx) >= abs(vy) * RATIO -> if (vx > 0f) Direction.RIGHT else Direction.LEFT
+            else -> return null
+        }
+        lastFiredAt = nowMs
+        return direction
+    }
+
+    fun reset() {
+        seen = Seen.NO_HAND
+        fistSince = null
+        armed = false
+    }
+
+    companion object {
+        /** Fist must be held this long before an open can fire. */
+        const val FIST_STABLE_MS = 120L
+
+        /** Last fist frame to open must be this fast (a flick). */
+        const val OPEN_WINDOW_MS = 500L
+
+        /** Extra time a half-open hand keeps the arm. */
+        const val HALF_OPEN_GRACE_MS = 200L
+
+        /** Minimum fingertip/centre travel, as a share of the frame. */
+        const val MIN_TRAVEL = 0.05f
+
+        /** Palm-centre movement counts this much beside tip travel. */
+        const val MOVE_WEIGHT = 0.7f
+
+        /** Extended-finger direction counts this much. */
+        const val FINGER_DIR_WEIGHT = 0.35f
+
+        /** One axis must dominate the other by this much. */
+        const val RATIO = 1.5f
+
+        /** Minimum time between two flips (fist re-arm is the main guard). */
+        const val COOLDOWN_MS = 450L
+    }
 }
 
 /**
