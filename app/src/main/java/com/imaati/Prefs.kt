@@ -12,6 +12,7 @@ object Prefs {
     private const val KEY_REVERSE = "reverse_direction"
     private const val KEY_HOLD_MS = "hold_ms"
     private const val KEY_VIBRATE = "vibrate_on_flip"
+    private const val KEY_AUTO_UPDATE = "auto_update"
 
     const val HOLD_MIN_MS = 100
     const val HOLD_MAX_MS = 1000
@@ -46,5 +47,18 @@ object Prefs {
 
     fun setVibrateOnFlip(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_VIBRATE, value).apply()
+    }
+
+    /**
+     * On opening the app: check for a newer release, download it and
+     * open the system installer over the current version. Default on
+     * (the owner asked for it). Turning it off stops only the
+     * automatic path; the manual update buttons keep working.
+     */
+    fun autoUpdate(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTO_UPDATE, true)
+
+    fun setAutoUpdate(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO_UPDATE, value).apply()
     }
 }

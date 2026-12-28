@@ -98,11 +98,21 @@ class MainActivity : Activity(), LifecycleOwner {
     @Volatile private var downloadConn: HttpURLConnection? = null
     private var checkingUpdate = false
     private var pendingInstall = false
+    // Automatic updates: handled once per app open (saved across
+    // rotation), never resumes a download the user paused by hand in
+    // this same open, and only opens the installer while foreground.
+    private var autoHandledThisOpen = false
+    private var autoPausedNumber = 0L
+    private var downloadStartedByAuto = false
+    private var isForeground = false
 
     private val pollHandler = Handler(Looper.getMainLooper())
     private val pollRunnable = object : Runnable {
         override fun run() {
             refreshStatuses()
+            // Keeps update buttons honest after rotation mid-download,
+            // when the download thread belongs to the old instance.
+            refreshUpdateButtons()
             pollHandler.postDelayed(this, 1000L)
         }
     }
@@ -110,8 +120,15 @@ class MainActivity : Activity(), LifecycleOwner {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         registry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        autoHandledThisOpen =
+            savedInstanceState?.getBoolean(STATE_AUTO_HANDLED, false) ?: false
         setContentView(buildUi())
         refreshStatuses()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(STATE_AUTO_HANDLED, autoHandledThisOpen)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onStart() {
@@ -122,6 +139,7 @@ class MainActivity : Activity(), LifecycleOwner {
     override fun onResume() {
         super.onResume()
         registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        isForeground = true
         refreshStatuses()
         pollHandler.post(pollRunnable)
         if (pendingInstall && canInstallPackages()) {
@@ -133,9 +151,11 @@ class MainActivity : Activity(), LifecycleOwner {
             )
         }
         refreshUpdateButtons()
+        maybeAutoUpdate()
     }
 
     override fun onPause() {
+        isForeground = false
         pollHandler.removeCallbacks(pollRunnable)
         // Leaving the app ends the trial: its camera must not fight
         // the flip-mode service for the front camera.
@@ -633,6 +653,35 @@ class MainActivity : Activity(), LifecycleOwner {
                 "وتصوير الكاميرا ما يغادر هذا الهاتف أبداً. التحديث يثبت فوق " +
                 "النسخة الحالية بدون حذف وإعداداتك تبقى."
         )
+        val autoSwitch = Switch(this).apply {
+            text = "التحديث التلقائي"
+            textSize = 17f
+            isChecked = Prefs.autoUpdate(this@MainActivity)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+            setOnCheckedChangeListener { _, checked ->
+                Prefs.setAutoUpdate(this@MainActivity, checked)
+                if (checked) {
+                    // Just switched on: check now, don't wait for the
+                    // next open.
+                    maybeAutoUpdate(force = true)
+                } else if (downloading && downloadStartedByAuto) {
+                    // Turning it off stops the automatic download it
+                    // started (the partial stays saved). A download
+                    // the user started by hand keeps going.
+                    pauseDownload(userPaused = false)
+                }
+            }
+        }
+        root.addView(autoSwitch)
+        explanation(
+            root,
+            "من تفتح التطبيق يفحص وينزّل التحديث وحده ويفتح شاشة التثبيت، " +
+                "وانت تضغط تأكيد التثبيت بشاشة النظام. إطفاؤه يوقف التلقائي بس، " +
+                "والأزرار اليدوية جوّه تبقى شغالة."
+        )
         val status = text("", 15f).apply {
             setTextColor(ACCENT)
             setPadding(0, dp(8), 0, 0)
@@ -655,7 +704,7 @@ class MainActivity : Activity(), LifecycleOwner {
         root.addView(checkUpdateBtn)
         downloadUpdateBtn = button("تنزيل التحديث") { startDownload() }
         root.addView(downloadUpdateBtn)
-        pauseUpdateBtn = button("إيقاف مؤقت") { pauseDownload() }
+        pauseUpdateBtn = button("إيقاف مؤقت") { pauseDownload(userPaused = true) }
         root.addView(pauseUpdateBtn)
         installUpdateBtn = button("تثبيت التحديث") { installDownloadedUpdate() }
         root.addView(installUpdateBtn)
@@ -688,6 +737,80 @@ class MainActivity : Activity(), LifecycleOwner {
             else ->
                 setUpdateStatus("اكو تحديث جديد: $tag (رقمك التسلسلي الحالي ${installedVersionCode()})")
         }
+    }
+
+    /**
+     * Automatic update, once per app open when the switch is on:
+     * check (throttled, so reopening/rotating never spams GitHub),
+     * download a newer release by itself, and open the installer when
+     * it lands. A download the user paused by hand in this open is
+     * never resumed automatically. [force] is the switch just turned
+     * on by hand: check now regardless of the throttle.
+     */
+    private fun maybeAutoUpdate(force: Boolean = false) {
+        if (!Prefs.autoUpdate(this)) return
+        if (autoHandledThisOpen && !force) return
+        autoHandledThisOpen = true
+        if (checkingUpdate || downloading) return
+        val number = latestNumber
+        if (number > installedVersionCode() && latestApkUrl != null) {
+            val complete = completeFile(number)
+            if (complete.exists() && complete.length() > 0) {
+                maybeAutoOpenInstaller()
+                return
+            }
+        }
+        val now = System.currentTimeMillis()
+        val lastCheck = updatePrefs().getLong("last_auto_check", 0L)
+        if (force || now - lastCheck >= AUTO_CHECK_MIN_INTERVAL_MS) {
+            updatePrefs().edit().putLong("last_auto_check", now).apply()
+            checkForUpdate(auto = true)
+        } else if (number > installedVersionCode() && latestApkUrl != null &&
+            number != autoPausedNumber &&
+            partialFile(number).let { it.exists() && it.length() > 0 }
+        ) {
+            // Checked recently and a partial download is waiting:
+            // resume it instead of checking again.
+            startDownload(auto = true)
+        }
+    }
+
+    /**
+     * Open the system installer over the current version, once per
+     * release: if the user cancels the install, reopening the app
+     * shows the ready status and button instead of popping the
+     * installer again. Without the install permission it never opens
+     * settings by itself; the install button walks through that.
+     */
+    private fun maybeAutoOpenInstaller() {
+        if (!Prefs.autoUpdate(this) || !isForeground) return
+        val number = latestNumber
+        if (number <= installedVersionCode()) return
+        val complete = completeFile(number)
+        if (!complete.exists() || complete.length() == 0L) return
+        if (updatePrefs().getLong("auto_install_prompted", 0L) == number) {
+            setUpdateStatus(
+                "التحديث ${latestTag ?: ""} منزّل وجاهز. اضغط «تثبيت التحديث» " +
+                    "ويثبت فوق النسخة الحالية بدون حذف."
+            )
+            refreshUpdateButtons()
+            return
+        }
+        if (!canInstallPackages()) {
+            setUpdateStatus(
+                "التحديث ${latestTag ?: ""} نزل كاملاً ✓ بس إذن التثبيت ما ممنوح بعد. " +
+                    "اضغط «تثبيت التحديث» واسمح لإيماءاتي من الشاشة اللي تفتح."
+            )
+            refreshUpdateButtons()
+            return
+        }
+        updatePrefs().edit().putLong("auto_install_prompted", number).apply()
+        setUpdateStatus(
+            "نزل التحديث ${latestTag ?: ""} كاملاً ✓ دا أفتح التثبيت، " +
+                "اضغط تأكيد التثبيت ويثبت فوق النسخة الحالية بدون حذف."
+        )
+        refreshUpdateButtons()
+        openInstaller()
     }
 
     private fun percentOf(done: Long): Int =
@@ -727,11 +850,13 @@ class MainActivity : Activity(), LifecycleOwner {
         }
     }
 
-    private fun checkForUpdate() {
+    private fun checkForUpdate(auto: Boolean = false) {
         if (checkingUpdate || downloading) return
         checkingUpdate = true
         refreshUpdateButtons()
-        setUpdateStatus("دا أفحص أكو تحديث جديد…")
+        setUpdateStatus(
+            if (auto) "فحص تلقائي عن تحديث جديد…" else "دا أفحص أكو تحديث جديد…"
+        )
         Thread {
             try {
                 val conn = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
@@ -786,9 +911,20 @@ class MainActivity : Activity(), LifecycleOwner {
                                 .apply()
                             val complete = completeFile(number)
                             val partial = partialFile(number)
+                            // Automatic path: download it by itself,
+                            // unless the switch was turned off while
+                            // checking or the user paused this release
+                            // by hand in this open.
+                            val autoGo = auto && Prefs.autoUpdate(this@MainActivity) &&
+                                number != autoPausedNumber
                             when {
-                                complete.exists() && complete.length() > 0 ->
-                                    setUpdateStatus("التحديث $tag منزّل وجاهز. اضغط «تثبيت التحديث».")
+                                complete.exists() && complete.length() > 0 -> {
+                                    if (autoGo) maybeAutoOpenInstaller()
+                                    else setUpdateStatus(
+                                        "التحديث $tag منزّل وجاهز. اضغط «تثبيت التحديث»."
+                                    )
+                                }
+                                autoGo -> startDownload(auto = true)
                                 partial.exists() && partial.length() > 0 ->
                                     setUpdateStatus(
                                         "اكو تحديث جديد: $tag، وعندك جزء منزّل منه " +
@@ -813,18 +949,31 @@ class MainActivity : Activity(), LifecycleOwner {
             } catch (e: Exception) {
                 runOnUiThread {
                     checkingUpdate = false
-                    setUpdateStatus("ما كدرت أفحص التحديث. تأكد أكو إنترنت وجرّب مرة ثانية.")
+                    // Automatic check failing stays a quiet status in
+                    // this section, never a popup on every open.
+                    setUpdateStatus(
+                        if (auto)
+                            "الفحص التلقائي ما كدر يوصل للنت هالمرة. " +
+                                "تكدر تفحص يدوياً من الزر جوّه متى ما تريد."
+                        else
+                            "ما كدرت أفحص التحديث. تأكد أكو إنترنت وجرّب مرة ثانية."
+                    )
                     refreshUpdateButtons()
                 }
             }
         }.start()
     }
 
-    private fun startDownload() {
+    private fun startDownload(auto: Boolean = false) {
         val url = latestApkUrl ?: return
         val number = latestNumber
         if (downloading || number <= 0L) return
+        // Shared across activity instances: rotating mid-download
+        // must not start a second writer on the same partial file.
+        if (activeDownloadNumber != 0L) return
+        activeDownloadNumber = number
         downloading = true
+        downloadStartedByAuto = auto
         pauseRequested = false
         refreshUpdateButtons()
         Thread {
@@ -869,6 +1018,7 @@ class MainActivity : Activity(), LifecycleOwner {
                                 output.flush()
                                 runOnUiThread {
                                     downloading = false
+                                    activeDownloadNumber = 0L
                                     setUpdateStatus(
                                         "توقف التنزيل مؤقتاً عند ${percentOf(done)}٪. " +
                                             "الجزء المنزّل محفوظ، واضغط «استمرار التنزيل» متى ما تريد."
@@ -896,6 +1046,7 @@ class MainActivity : Activity(), LifecycleOwner {
                     // Connection dropped mid-download: keep the partial.
                     runOnUiThread {
                         downloading = false
+                        activeDownloadNumber = 0L
                         setUpdateStatus(
                             "انقطع التنزيل عند ${percentOf(done)}٪. الجزء المنزّل محفوظ، " +
                                 "تأكد من النت واضغط «استمرار التنزيل» ويكمل من حيث وقف."
@@ -908,6 +1059,7 @@ class MainActivity : Activity(), LifecycleOwner {
             } catch (e: Exception) {
                 runOnUiThread {
                     downloading = false
+                    activeDownloadNumber = 0L
                     val saved = if (partial.exists()) partial.length() else 0L
                     setUpdateStatus(
                         if (pauseRequested)
@@ -935,16 +1087,26 @@ class MainActivity : Activity(), LifecycleOwner {
         }
         runOnUiThread {
             downloading = false
+            activeDownloadNumber = 0L
             setUpdateStatus(
                 "نزل التحديث ${latestTag ?: ""} كاملاً ✓ اضغط «تثبيت التحديث»، " +
                     "يثبت فوق النسخة الحالية بدون حذف وإعداداتك تبقى."
             )
             refreshUpdateButtons()
+            // Automatic update on and app in the foreground: open the
+            // system installer straight away (the user still confirms
+            // there). Background or switch off: status + button only.
+            maybeAutoOpenInstaller()
         }
     }
 
-    private fun pauseDownload() {
+    private fun pauseDownload(userPaused: Boolean) {
         if (!downloading) return
+        if (userPaused) {
+            // Paused by hand: the automatic path must not resume
+            // this release again in the same app open.
+            autoPausedNumber = latestNumber
+        }
         pauseRequested = true
         setUpdateStatus("دا أوقف التنزيل…")
         // Unblock a stalled read so the pause takes effect at once;
@@ -1043,6 +1205,13 @@ class MainActivity : Activity(), LifecycleOwner {
     companion object {
         private const val REQUEST_CAMERA = 2001
         private const val REQUEST_NOTIFICATIONS = 2002
+        private const val STATE_AUTO_HANDLED = "auto_update_handled"
+        // Automatic checks at most this often, however often the app
+        // is reopened; the manual check button is never throttled.
+        private const val AUTO_CHECK_MIN_INTERVAL_MS = 30L * 60L * 1000L
+        // Release number currently downloading, shared across activity
+        // instances so rotation cannot start a duplicate download.
+        @Volatile private var activeDownloadNumber = 0L
         private const val LATEST_RELEASE_API =
             "https://api.github.com/repos/Ahmadeyad4/gestures/releases/latest"
         private val ACCENT = Color.rgb(91, 58, 142)
