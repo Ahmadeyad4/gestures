@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Front camera sees the pointing hand. Frames are analysed on
+         the device only; nothing is recorded or sent anywhere. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Foreground service that keeps watching while other apps are
+         in front, with a visible notification and a stop button. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- Shows the running notification on Android 13+. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Short buzz when a flip fires, so the user feels it worked. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Internet is only for checking/downloading app updates from
+         GitHub inside the app. Camera frames never leave the device. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Lets the app open the system installer for a downloaded update. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-feature
+        android:name="android.hardware.camera.front"
+        android:required="false" />
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:allowBackup="false"
+        android:theme="@style/Theme.Imaati">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Watches the front camera while the user is in other apps.
+             Started only by the user's tap; never at boot. -->
+        <service
+            android:name=".GestureService"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
+
+        <!-- Performs the vertical swipe in other apps. Least
+             privilege: canPerformGestures only, it cannot read screen
+             content (see res/xml/accessibility_service_config.xml). -->
+        <service
+            android:name=".SwipeAccessibilityService"
+            android:exported="true"
+            android:label="@string/accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <provider
+            android:name=".UpdateProvider"
+            android:authorities="com.imaati.updateprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">إيماءاتي</string>
+    <string name="accessibility_service_label">إيماءاتي — تقليب بالإشارة</string>
+    <string name="accessibility_service_description">ينفّذ سحبة عمودية بالشاشة من تأشّر بسبابتك ليفوك أو ليجوه كدام الكاميرا الأمامية، حتى تقلّب بغير تطبيقات بدون ما تلمس الهاتف. ما يقرأ محتوى الشاشة أبداً، بس يسحب.</string>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Imaati" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">#5B3A8E</item>
+        <item name="android:colorAccent">#5B3A8E</item>
+        <item name="android:windowBackground">#F6F3FA</item>
+        <item name="android:statusBarColor">#5B3A8E</item>
+        <item name="android:navigationBarColor">#F6F3FA</item>
+    </style>
+</resources>

@@ -1,0 +1,50 @@
+package com.imaati
+
+import android.content.Context
+
+/**
+ * App settings. Every behaviour has its own independent key, so
+ * turning one off never touches the others. Read fresh at the moment
+ * a gesture fires, so changes apply without restarting anything.
+ */
+object Prefs {
+    private const val NAME = "imaati_settings"
+    private const val KEY_REVERSE = "reverse_direction"
+    private const val KEY_HOLD_MS = "hold_ms"
+    private const val KEY_VIBRATE = "vibrate_on_flip"
+
+    const val HOLD_MIN_MS = 100
+    const val HOLD_MAX_MS = 1000
+    const val HOLD_STEP_MS = 50
+    const val HOLD_DEFAULT_MS = 350
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+
+    /** Point up = swipe down (previous) instead of swipe up (next). */
+    fun reverseDirection(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_REVERSE, false)
+
+    fun setReverseDirection(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_REVERSE, value).apply()
+    }
+
+    /** How long the pointing gesture must hold still before it flips. */
+    fun holdMs(context: Context): Long =
+        prefs(context).getInt(KEY_HOLD_MS, HOLD_DEFAULT_MS)
+            .coerceIn(HOLD_MIN_MS, HOLD_MAX_MS).toLong()
+
+    fun setHoldMs(context: Context, value: Int) {
+        prefs(context).edit()
+            .putInt(KEY_HOLD_MS, value.coerceIn(HOLD_MIN_MS, HOLD_MAX_MS))
+            .apply()
+    }
+
+    /** Short buzz when a flip fires. */
+    fun vibrateOnFlip(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_VIBRATE, true)
+
+    fun setVibrateOnFlip(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_VIBRATE, value).apply()
+    }
+}
