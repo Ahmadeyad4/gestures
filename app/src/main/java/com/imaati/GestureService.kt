@@ -148,6 +148,8 @@ class GestureService : Service(), LifecycleOwner {
             Prefs.GestureMode.PALM -> palmDetector.onFrame(frame.palm, now)
             Prefs.GestureMode.POINT ->
                 gate.onFrame(frame.pointing, now, Prefs.holdMs(this))
+            Prefs.GestureMode.THUMB ->
+                gate.onFrame(frame.thumb, now, Prefs.holdMs(this))
         } ?: return
         // Gesture direction = swipe direction (point right, swipe
         // right). The reverse setting flips all four.
@@ -223,6 +225,8 @@ class GestureService : Service(), LifecycleOwner {
                         "الكاميرا الأمامية تراقب إيدك: سوِّ قبضة وافتحها بنفضة بالاتجاه اللي تريده، وبعد كل مرة ارجع قبضة. التصوير ما ينحفظ ولا يروح لأي مكان."
                     Prefs.GestureMode.PALM ->
                         "الكاميرا الأمامية تراقب إيدك: حرّك كفك المفتوح بالاتجاه اللي تريده. التصوير ما ينحفظ ولا يروح لأي مكان."
+                    Prefs.GestureMode.THUMB ->
+                        "الكاميرا الأمامية تراقب إيدك: سوِّ قبضة ومدّ إبهامك بالاتجاه اللي تريده وثبّته لحظة. التصوير ما ينحفظ ولا يروح لأي مكان."
                 }
             )
             .setContentIntent(openIntent)

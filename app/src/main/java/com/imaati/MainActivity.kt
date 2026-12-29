@@ -437,8 +437,9 @@ class MainActivity : Activity(), LifecycleOwner {
         explanation(
             root,
             "جرّب إشارتك هنا أولاً: تشوف الكاميرا وشنو دا ينكشف، بدون تقليب فعلي. " +
-                "بالنمط المختار بالإعدادات: أشر بسبابتك وثبّت لحظة، أو سوِّ قبضة " +
-                "وافتحها بنفضة بالاتجاه، أو حرّك كفك المفتوح. خلي الهاتف ثابت وكدامك."
+                "بالنمط المختار بالإعدادات: أشر بسبابتك وثبّت لحظة، أو مدّ إبهامك " +
+                "من قبضة بالاتجاه وثبّته، أو سوِّ قبضة وافتحها بنفضة بالاتجاه، " +
+                "أو حرّك كفك المفتوح. خلي الهاتف ثابت وكدامك."
         )
         trialBtn = button("تشغيل التجربة") {
             if (trialOn) stopTrial() else startTrial()
@@ -499,8 +500,13 @@ class MainActivity : Activity(), LifecycleOwner {
             text = "☝️ تأشير بالسبابة"
             textSize = 17f
         }
+        val thumbRadio = RadioButton(this).apply {
+            text = "👍 إيماء بالإبهام"
+            textSize = 17f
+        }
         val modeGroup = RadioGroup(this).apply {
             addView(pointRadio)
+            addView(thumbRadio)
             addView(flickRadio)
             addView(palmRadio)
             check(
@@ -508,6 +514,7 @@ class MainActivity : Activity(), LifecycleOwner {
                     Prefs.GestureMode.POINT -> pointRadio.id
                     Prefs.GestureMode.PALM -> palmRadio.id
                     Prefs.GestureMode.FLICK -> flickRadio.id
+                    Prefs.GestureMode.THUMB -> thumbRadio.id
                 }
             )
             setOnCheckedChangeListener { _, checkedId ->
@@ -516,6 +523,7 @@ class MainActivity : Activity(), LifecycleOwner {
                     when (checkedId) {
                         pointRadio.id -> Prefs.GestureMode.POINT
                         palmRadio.id -> Prefs.GestureMode.PALM
+                        thumbRadio.id -> Prefs.GestureMode.THUMB
                         else -> Prefs.GestureMode.FLICK
                     }
                 )
@@ -529,6 +537,7 @@ class MainActivity : Activity(), LifecycleOwner {
         explanation(
             root,
             "تأشير بالسبابة (الافتراضي): سبابة ممدودة وبقية الأصابع مطوية وثبات لحظة. " +
+                "إيماء بالإبهام: قبضة وإبهامك ممدود بالاتجاه وبقية أصابعك مطوية وثبات لحظة. " +
                 "نفضة الكف: قبضة مسدودة تنفتح بنفضة بالاتجاه، وبعد كل مرة ارجع قبضة. " +
                 "تحريك الكف: افتح كفك وحرّك إيدك كلها بالاتجاه."
         )
@@ -576,7 +585,7 @@ class MainActivity : Activity(), LifecycleOwner {
         root.addView(holdSeek)
         explanation(
             root,
-            "بنمط التأشير بس: شكد لازم تثبّت إشارتك قبل ما تقلّب. زوّدها إذا صارت تقليبات بالغلط، " +
+            "بنمطي التأشير والإبهام: شكد لازم تثبّت إشارتك قبل ما تقلّب. زوّدها إذا صارت تقليبات بالغلط، " +
                 "وقلّلها إذا حسيت الاستجابة بطيئة. الافتراضي 350 ملي ثانية."
         )
         updateHoldLabel()
@@ -728,7 +737,16 @@ class MainActivity : Activity(), LifecycleOwner {
         trialContainer?.visibility = View.VISIBLE
         trialStatusView?.apply {
             visibility = View.VISIBLE
-            text = "ما شايف إشارة… أشر بسبابتك بس وبقية أصابعك مطوية"
+            text = when (Prefs.gestureMode(this@MainActivity)) {
+                Prefs.GestureMode.THUMB ->
+                    "ما شايف إبهام… سوِّ قبضة ومدّ إبهامك بس وبقية أصابعك مطوية"
+                Prefs.GestureMode.FLICK ->
+                    "ما شايف إيد… ارفع قبضتك ✊ كدام الكاميرا"
+                Prefs.GestureMode.PALM ->
+                    "ما شايف إيد… ارفع كفك المفتوح كدام الكاميرا"
+                Prefs.GestureMode.POINT ->
+                    "ما شايف إشارة… أشر بسبابتك بس وبقية أصابعك مطوية"
+            }
         }
         refreshStatuses()
 
@@ -799,6 +817,11 @@ class MainActivity : Activity(), LifecycleOwner {
                     "👇 للسابق: اقلب إيدك وسبابتك ممدودة ليجوه وبقية أصابعك مطوية، وثبّتها لحظة.\n" +
                     "👉 سحبة يمين و👈 سحبة يسار: دوّر معصمك وسبابتك ممدودة ليمينك أو يسارك وبقية أصابعك مطوية، وثبّتها لحظة.\n" +
                     "الاتجاه المعاكس يشتغل مباشرة بعد تقليبة، وتكرار نفس الاتجاه يحتاج تطوي سبابتك لحظة وترجع تأشّر."
+            Prefs.GestureMode.THUMB ->
+                "👍 للتالي: سوِّ قبضة ومدّ إبهامك ليفوك وبقية أصابعك مطوية، وثبّته لحظة.\n" +
+                    "👎 للسابق: اقلب إيدك وإبهامك ممدود ليجوه وبقية أصابعك مطوية، وثبّته لحظة.\n" +
+                    "سحبة يمين ويسار: دوّر معصمك وإبهامك ممدود ليمينك أو يسارك وبقية أصابعك مطوية، وثبّته لحظة.\n" +
+                    "الاتجاه المعاكس يشتغل مباشرة بعد تقليبة بدون ما تنزّل إيدك، وتكرار نفس الاتجاه يحتاج تطوي إبهامك لحظة وترجع تمدّه."
         }
     }
 
@@ -810,25 +833,43 @@ class MainActivity : Activity(), LifecycleOwner {
             Prefs.GestureMode.PALM -> trialPalmDetector.onFrame(frame.palm, now)
             Prefs.GestureMode.POINT ->
                 trialGate.onFrame(frame.pointing, now, Prefs.holdMs(this))
+            Prefs.GestureMode.THUMB ->
+                trialGate.onFrame(frame.thumb, now, Prefs.holdMs(this))
         }
         runOnUiThread {
             if (!trialOn) return@runOnUiThread
             when {
                 fired == Direction.UP -> {
                     trialFiredUntil = now + 1500L
-                    trialStatusView?.text = if (mode == Prefs.GestureMode.FLICK) "انفتحت ليفوك ✓ — هنا راح يقلّب للالتالي" else "ليفوك ✓ — هنا راح يقلّب للالتالي"
+                    trialStatusView?.text = when (mode) {
+                        Prefs.GestureMode.FLICK -> "انفتحت ليفوك ✓ — هنا راح يقلّب للالتالي"
+                        Prefs.GestureMode.THUMB -> "إبهام ليفوك ✓ — هنا راح يقلّب للالتالي"
+                        else -> "ليفوك ✓ — هنا راح يقلّب للالتالي"
+                    }
                 }
                 fired == Direction.DOWN -> {
                     trialFiredUntil = now + 1500L
-                    trialStatusView?.text = if (mode == Prefs.GestureMode.FLICK) "انفتحت ليجوه ✓ — هنا راح يرجع للسابق" else "ليجوه ✓ — هنا راح يرجع للسابق"
+                    trialStatusView?.text = when (mode) {
+                        Prefs.GestureMode.FLICK -> "انفتحت ليجوه ✓ — هنا راح يرجع للسابق"
+                        Prefs.GestureMode.THUMB -> "إبهام ليجوه ✓ — هنا راح يرجع للسابق"
+                        else -> "ليجوه ✓ — هنا راح يرجع للسابق"
+                    }
                 }
                 fired == Direction.RIGHT -> {
                     trialFiredUntil = now + 1500L
-                    trialStatusView?.text = if (mode == Prefs.GestureMode.FLICK) "انفتحت يمين ✓ — هنا راح يسحب يمين" else "يمين ✓ — هنا راح يسحب يمين"
+                    trialStatusView?.text = when (mode) {
+                        Prefs.GestureMode.FLICK -> "انفتحت يمين ✓ — هنا راح يسحب يمين"
+                        Prefs.GestureMode.THUMB -> "إبهام يمين ✓ — هنا راح يسحب يمين"
+                        else -> "يمين ✓ — هنا راح يسحب يمين"
+                    }
                 }
                 fired == Direction.LEFT -> {
                     trialFiredUntil = now + 1500L
-                    trialStatusView?.text = if (mode == Prefs.GestureMode.FLICK) "انفتحت يسار ✓ — هنا راح يسحب يسار" else "يسار ✓ — هنا راح يسحب يسار"
+                    trialStatusView?.text = when (mode) {
+                        Prefs.GestureMode.FLICK -> "انفتحت يسار ✓ — هنا راح يسحب يسار"
+                        Prefs.GestureMode.THUMB -> "إبهام يسار ✓ — هنا راح يسحب يسار"
+                        else -> "يسار ✓ — هنا راح يسحب يسار"
+                    }
                 }
                 now >= trialFiredUntil -> {
                     trialStatusView?.text = when (mode) {
@@ -856,6 +897,14 @@ class MainActivity : Activity(), LifecycleOwner {
                             Direction.LEFT -> "إشارة يسار ✓"
                             null ->
                                 "ما شايف إشارة… أشر بسبابتك بس وبقية أصابعك مطوية"
+                        }
+                        Prefs.GestureMode.THUMB -> when (frame.thumb) {
+                            Direction.UP -> "إبهام ليفوك ✓"
+                            Direction.DOWN -> "إبهام ليجوه ✓"
+                            Direction.RIGHT -> "إبهام يمين ✓"
+                            Direction.LEFT -> "إبهام يسار ✓"
+                            null ->
+                                "ما شايف إبهام… سوِّ قبضة ومدّ إبهامك بس وبقية أصابعك مطوية"
                         }
                     }
                 }

@@ -113,6 +113,82 @@ object GestureClassifier {
     }
 }
 
+
+/**
+ * Classifies the 21 landmarks as "fist with the thumb extended in
+ * one clear direction, the other four fingers folded" — the
+ * thumbs-up pose from the owner's photo, rotated to point up,
+ * down, right or left — or null for anything else. A diagonal
+ * thumb is rejected: one axis must dominate clearly.
+ *
+ * The thumb is judged on its own chain (mcp 2, ip 3, tip 4): long
+ * and straight, with the tip well away from the knuckles, so a
+ * fist with the thumb folded across the fingers (tip resting near
+ * the ring/pinky knuckles, chain bent) never counts. The index
+ * must be folded too, which keeps the pointing pose and an open
+ * palm out. Direction is the mcp-to-tip vector.
+ */
+object ThumbClassifier {
+
+    fun classify(xs: FloatArray, ys: FloatArray): Direction? {
+        if (xs.size < 21 || ys.size < 21) return null
+
+        fun dist(a: Int, b: Int): Float = hypot(xs[a] - xs[b], ys[a] - ys[b])
+
+        val palm = dist(0, 9)
+        if (palm < 0.07f || palm > 0.55f) return null
+
+        // Index, middle, ring and pinky folded, same test as the
+        // pointing classifier but one limit for every direction:
+        // a fist held thumb-down or sideways rarely curls as tight
+        // as thumb-up, and an extended finger reaches ~1.25x.
+        fun folded(tip: Int, pip: Int): Boolean =
+            dist(tip, 0) < dist(pip, 0) * 1.12f
+        if (!folded(8, 6) || !folded(12, 10) ||
+            !folded(16, 14) || !folded(20, 18)
+        ) return null
+
+        // Thumb extended: the mcp-to-tip span is long for a thumb
+        // and nearly the sum of its two segments (a folded thumb
+        // bends at the ip joint and falls well short), and the tip
+        // stands clear of the middle knuckle instead of resting
+        // across the folded fingers.
+        val straightness = dist(4, 2) / (dist(4, 3) + dist(3, 2))
+        if (dist(4, 2) < palm * 0.55f || straightness < 0.85f) return null
+        if (dist(4, 9) < palm * 0.75f) return null
+
+        val dx = xs[4] - xs[2]
+        val dy = ys[4] - ys[2]
+        val vertical = abs(dy) >= abs(dx)
+        // One axis must dominate clearly, not diagonal. The thumb
+        // naturally tilts off-axis more than a pointing index, so
+        // both cones accept ~34 degrees; between them nothing fires.
+        if (vertical) {
+            if (abs(dy) < 0.06f || abs(dy) < abs(dx) * 1.5f) return null
+        } else {
+            if (abs(dx) < 0.06f || abs(dx) < abs(dy) * 1.5f) return null
+        }
+
+        return when {
+            vertical && dy < 0f ->
+                if (ys[4] < ys[0] - 0.08f) Direction.UP else null
+            vertical ->
+                if (ys[4] > ys[0] + 0.04f) Direction.DOWN else null
+            dx > 0f ->
+                // Tip clear past the knuckle row: a thumb merely
+                // resting straight across the folded fingers ends
+                // at the pinky knuckle and must not read as right.
+                if (xs[4] > xs[0] + 0.04f &&
+                    xs[4] > maxOf(xs[5], xs[9], xs[13], xs[17]) + 0.03f
+                ) Direction.RIGHT else null
+            else ->
+                if (xs[4] < xs[0] - 0.04f &&
+                    xs[4] < minOf(xs[5], xs[9], xs[13], xs[17]) - 0.03f
+                ) Direction.LEFT else null
+        }
+    }
+}
+
 /**
  * One gesture = one flip. The pointing direction must hold for
  * [holdMs] before it fires. After firing, that same direction stays

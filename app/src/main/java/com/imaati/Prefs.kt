@@ -69,9 +69,10 @@ object Prefs {
 
     /**
      * How a flip is gestured: a fist flicking open, moving the whole
-     * open palm, or pointing with the index finger.
+     * open palm, pointing with the index finger, or a fist with the
+     * thumb extended in a direction.
      */
-    enum class GestureMode { FLICK, PALM, POINT }
+    enum class GestureMode { FLICK, PALM, POINT, THUMB }
 
     /**
      * Default is pointing with the index finger (the owner tried the
@@ -82,6 +83,7 @@ object Prefs {
         when (prefs(context).getString(KEY_GESTURE_MODE, null)) {
             "flick" -> GestureMode.FLICK
             "palm" -> GestureMode.PALM
+            "thumb" -> GestureMode.THUMB
             else -> GestureMode.POINT
         }
 
@@ -93,6 +95,7 @@ object Prefs {
                     GestureMode.POINT -> "point"
                     GestureMode.PALM -> "palm"
                     GestureMode.FLICK -> "flick"
+                    GestureMode.THUMB -> "thumb"
                 }
             )
             .apply()

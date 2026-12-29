@@ -29,8 +29,12 @@ import java.util.concurrent.Executors
  * null when no hand is visible.
  */
 
-/** One analysed frame: pointing direction plus palm centre/open. */
-class HandFrame(val pointing: Direction?, val palm: PalmState?)
+/** One analysed frame: pointing and thumb directions, palm state. */
+class HandFrame(
+    val pointing: Direction?,
+    val thumb: Direction?,
+    val palm: PalmState?
+)
 class HandAnalyzer(
     context: Context,
     private val onFrame: (HandFrame) -> Unit,
@@ -62,7 +66,7 @@ class HandAnalyzer(
                 if (closed) return@setResultListener
                 val hands = result.landmarks()
                 val frame = if (hands.isEmpty()) {
-                    HandFrame(null, null)
+                    HandFrame(null, null, null)
                 } else {
                     val points = hands[0]
                     // Mirror x into the user's point of view. CameraX
@@ -78,6 +82,7 @@ class HandAnalyzer(
                     val ys = FloatArray(points.size) { points[it].y() }
                     HandFrame(
                         GestureClassifier.classify(xs, ys),
+                        ThumbClassifier.classify(xs, ys),
                         palmState(xs, ys)
                     )
                 }
