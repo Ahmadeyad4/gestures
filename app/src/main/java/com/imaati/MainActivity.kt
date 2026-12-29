@@ -21,6 +21,8 @@ import android.provider.Settings
 import android.util.Size
 import android.view.Gravity
 import android.view.View
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
@@ -48,10 +50,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * إيماءاتي — flick a fist open (or move a palm / point) at the front camera to
- * flip in other apps. This screen: permission status, an in-app trial with camera
- * preview (no real flipping), start/stop for flip mode, settings,
- * and in-app updates. Plain Views, Arabic RTL.
+ * إيماءاتي — point with the index finger (or flick a fist open / move
+ * a palm) at the front camera to flip in other apps. The home screen
+ * stays clean: flip status and start/stop, the trial, and the chosen
+ * mode's how-to. Everything else lives in settings groups with icons
+ * (gesture mode, flipping, permissions and tile, updates); back from
+ * a group returns to the group list first. Plain Views, Arabic RTL.
  */
 class MainActivity : Activity(), LifecycleOwner {
 
@@ -87,6 +91,14 @@ class MainActivity : Activity(), LifecycleOwner {
 
     // Settings
     private var holdValueView: TextView? = null
+
+    // Screens: home, the settings group list, and one screen per
+    // group. All built once and shown/hidden, so every setting keeps
+    // its view and saved value; back walks group -> list -> home.
+    private enum class Screen { HOME, SETTINGS, MODE, FLIP, PERMISSIONS, UPDATES }
+    private val screens = mutableMapOf<Screen, LinearLayout>()
+    private var currentScreen = Screen.HOME
+    private var scrollView: ScrollView? = null
 
     // In-app update state, same pattern as the owner's other apps:
     // the partial download lives in filesDir and resume sends a
@@ -133,6 +145,39 @@ class MainActivity : Activity(), LifecycleOwner {
         autoHandledThisOpen =
             savedInstanceState?.getBoolean(STATE_AUTO_HANDLED, false) ?: false
         setContentView(buildUi())
+        refreshStatuses()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                OnBackInvokedCallback { if (!handleBack()) finish() }
+            )
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (!handleBack()) super.onBackPressed()
+    }
+
+    /** Back from a settings group goes to the group list first. */
+    private fun handleBack(): Boolean = when (currentScreen) {
+        Screen.MODE, Screen.FLIP, Screen.PERMISSIONS, Screen.UPDATES -> {
+            showScreen(Screen.SETTINGS)
+            true
+        }
+        Screen.SETTINGS -> {
+            showScreen(Screen.HOME)
+            true
+        }
+        Screen.HOME -> false
+    }
+
+    private fun showScreen(screen: Screen) {
+        currentScreen = screen
+        for ((key, view) in screens) {
+            view.visibility = if (key == screen) View.VISIBLE else View.GONE
+        }
+        scrollView?.scrollTo(0, 0)
         refreshStatuses()
     }
 
@@ -207,11 +252,14 @@ class MainActivity : Activity(), LifecycleOwner {
     private fun buildUi(): View {
         val root = column()
 
-        root.addView(text("إيماءاتي", 28f, bold = true))
+        // Home: one job only — flip status and start/stop, the
+        // trial, and the chosen mode's how-to. No switches here.
+        val home = screenColumn()
+        home.addView(text("إيماءاتي", 28f, bold = true))
         instructionsView = text("", 16f).apply { setPadding(0, dp(6), 0, 0) }
-        root.addView(instructionsView)
+        home.addView(instructionsView)
         updateInstructions()
-        root.addView(text(
+        home.addView(text(
             "الخصوصية: التعرف على إيدك يصير على هاتفك نفسه. التصوير ما ينحفظ " +
                 "ولا يروح لأي مكان، والكاميرا تشتغل بس من تشغّل التجربة أو وضع التقليب.",
             13f
@@ -219,14 +267,95 @@ class MainActivity : Activity(), LifecycleOwner {
             setTextColor(Color.GRAY)
             setPadding(0, dp(6), 0, 0)
         })
+        addRunSection(home)
+        addTrialSection(home)
+        home.addView(button("⚙️ الإعدادات") { showScreen(Screen.SETTINGS) })
+        screens[Screen.HOME] = home
+        root.addView(home)
 
-        addPermissionsSection(root)
-        addTrialSection(root)
-        addRunSection(root)
-        addSettingsSection(root)
-        addUpdateSection(root)
+        // Settings: groups with icons; tapping one opens only its
+        // contents, and back returns here first.
+        val settings = screenColumn()
+        settings.addView(text("⚙️ الإعدادات", 24f, bold = true))
+        settings.addView(groupButton(
+            "☝️ نمط الإيماء",
+            "اختيار النمط، عكس الاتجاه، مدة الثبات"
+        ) { showScreen(Screen.MODE) })
+        settings.addView(groupButton(
+            "📳 التقليب",
+            "الاهتزاز عند التقليب"
+        ) { showScreen(Screen.FLIP) })
+        settings.addView(groupButton(
+            "🔐 الصلاحيات والستارة",
+            "الكاميرا، إمكانية الوصول، الإشعارات، بلاطة الستارة"
+        ) { showScreen(Screen.PERMISSIONS) })
+        settings.addView(groupButton(
+            "⬇️ التحديثات",
+            "الرقم التسلسلي، التحديث التلقائي، الفحص اليدوي"
+        ) { showScreen(Screen.UPDATES) })
+        screens[Screen.SETTINGS] = settings
+        root.addView(settings)
 
-        return scroll(root)
+        val mode = groupScreen("☝️ نمط الإيماء")
+        addModeGroup(mode)
+        screens[Screen.MODE] = mode
+        root.addView(mode)
+
+        val flip = groupScreen("📳 التقليب")
+        addFlipGroup(flip)
+        screens[Screen.FLIP] = flip
+        root.addView(flip)
+
+        val permissions = groupScreen("🔐 الصلاحيات والستارة")
+        addPermissionsSection(permissions)
+        addTileSection(permissions)
+        screens[Screen.PERMISSIONS] = permissions
+        root.addView(permissions)
+
+        val updates = groupScreen("⬇️ التحديثات")
+        addUpdateSection(updates)
+        screens[Screen.UPDATES] = updates
+        root.addView(updates)
+
+        showScreen(Screen.HOME)
+        val scroller = scroll(root)
+        scrollView = scroller
+        return scroller
+    }
+
+    private fun screenColumn(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutDirection = View.LAYOUT_DIRECTION_RTL
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+    }
+
+    /** A settings group screen: back to the list, then its title. */
+    private fun groupScreen(title: String): LinearLayout {
+        val group = screenColumn()
+        group.addView(button("رجوع للإعدادات") { showScreen(Screen.SETTINGS) })
+        group.addView(text(title, 24f, bold = true).apply {
+            setPadding(0, dp(16), 0, 0)
+        })
+        return group
+    }
+
+    private fun groupButton(
+        title: String,
+        subtitle: String,
+        onClick: () -> Unit
+    ): Button = Button(this).apply {
+        text = "$title\n$subtitle"
+        textSize = 17f
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        setPadding(dp(16), dp(12), dp(16), dp(12))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(12) }
+        setOnClickListener { onClick() }
     }
 
     private fun sectionTitle(root: LinearLayout, title: String) {
@@ -243,9 +372,7 @@ class MainActivity : Activity(), LifecycleOwner {
     }
 
     private fun addPermissionsSection(root: LinearLayout) {
-        sectionTitle(root, "الصلاحيات")
-
-        cameraStatusView = text("", 16f)
+        cameraStatusView = text("", 16f).apply { setPadding(0, dp(16), 0, 0) }
         root.addView(cameraStatusView)
         explanation(root, "حتى الكاميرا الأمامية تشوف إشارتك. بدونها ما يشتغل شي.")
         cameraBtn = button("منح صلاحية الكاميرا") {
@@ -310,8 +437,8 @@ class MainActivity : Activity(), LifecycleOwner {
         explanation(
             root,
             "جرّب إشارتك هنا أولاً: تشوف الكاميرا وشنو دا ينكشف، بدون تقليب فعلي. " +
-                "بالنمط المختار بالإعدادات: سوِّ قبضة وافتحها بنفضة بالاتجاه، أو حرّك " +
-                "كفك المفتوح، أو أشر بسبابتك وثبّت لحظة. خلي الهاتف ثابت وكدامك."
+                "بالنمط المختار بالإعدادات: أشر بسبابتك وثبّت لحظة، أو سوِّ قبضة " +
+                "وافتحها بنفضة بالاتجاه، أو حرّك كفك المفتوح. خلي الهاتف ثابت وكدامك."
         )
         trialBtn = button("تشغيل التجربة") {
             if (trialOn) stopTrial() else startTrial()
@@ -357,10 +484,9 @@ class MainActivity : Activity(), LifecycleOwner {
         root.addView(runBtn)
     }
 
-    private fun addSettingsSection(root: LinearLayout) {
-        sectionTitle(root, "الإعدادات")
-
-        root.addView(text("نمط الإيماء", 17f).apply { setPadding(0, dp(8), 0, 0) })
+    /** Group: gesture mode choice, reverse direction, hold time. */
+    private fun addModeGroup(root: LinearLayout) {
+        root.addView(text("اختيار النمط", 17f).apply { setPadding(0, dp(16), 0, 0) })
         val flickRadio = RadioButton(this).apply {
             text = "✊🖐️ نفضة الكف (قبضة تنفتح)"
             textSize = 17f
@@ -374,9 +500,9 @@ class MainActivity : Activity(), LifecycleOwner {
             textSize = 17f
         }
         val modeGroup = RadioGroup(this).apply {
+            addView(pointRadio)
             addView(flickRadio)
             addView(palmRadio)
-            addView(pointRadio)
             check(
                 when (Prefs.gestureMode(this@MainActivity)) {
                     Prefs.GestureMode.POINT -> pointRadio.id
@@ -402,9 +528,9 @@ class MainActivity : Activity(), LifecycleOwner {
         root.addView(modeGroup)
         explanation(
             root,
-            "نفضة الكف: قبضة مسدودة تنفتح بنفضة بالاتجاه، وبعد كل مرة ارجع قبضة. " +
-                "تحريك الكف: افتح كفك وحرّك إيدك كلها بالاتجاه. تأشير بالسبابة: " +
-                "سبابة ممدودة وبقية الأصابع مطوية وثبات لحظة."
+            "تأشير بالسبابة (الافتراضي): سبابة ممدودة وبقية الأصابع مطوية وثبات لحظة. " +
+                "نفضة الكف: قبضة مسدودة تنفتح بنفضة بالاتجاه، وبعد كل مرة ارجع قبضة. " +
+                "تحريك الكف: افتح كفك وحرّك إيدك كلها بالاتجاه."
         )
 
         val reverseSwitch = Switch(this).apply {
@@ -424,21 +550,6 @@ class MainActivity : Activity(), LifecycleOwner {
             root,
             "مطفّي: اتجاه إشارتك هو اتجاه السحبة. مشغّل: تنعكس الاتجاهات الأربعة كلها، ليفوك يرجع للسابق ويمين يصير سحبة يسار."
         )
-
-        val vibrateSwitch = Switch(this).apply {
-            text = "اهتزاز عند التقليب"
-            textSize = 17f
-            isChecked = Prefs.vibrateOnFlip(this@MainActivity)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(16) }
-            setOnCheckedChangeListener { _, checked ->
-                Prefs.setVibrateOnFlip(this@MainActivity, checked)
-            }
-        }
-        root.addView(vibrateSwitch)
-        explanation(root, "هزة خفيفة من تنفذ التقليبة، حتى تحس أنها اشتغلت وانت بغير تطبيق.")
 
         holdValueView = text("", 17f).apply { setPadding(0, dp(16), 0, 0) }
         root.addView(holdValueView)
@@ -470,6 +581,29 @@ class MainActivity : Activity(), LifecycleOwner {
         )
         updateHoldLabel()
 
+    }
+
+    /** Group: flip feedback. */
+    private fun addFlipGroup(root: LinearLayout) {
+        val vibrateSwitch = Switch(this).apply {
+            text = "اهتزاز عند التقليب"
+            textSize = 17f
+            isChecked = Prefs.vibrateOnFlip(this@MainActivity)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+            setOnCheckedChangeListener { _, checked ->
+                Prefs.setVibrateOnFlip(this@MainActivity, checked)
+            }
+        }
+        root.addView(vibrateSwitch)
+        explanation(root, "هزة خفيفة من تنفذ التقليبة، حتى تحس أنها اشتغلت وانت بغير تطبيق.")
+
+    }
+
+    /** Tile shortcut, inside the permissions group. */
+    private fun addTileSection(root: LinearLayout) {
         root.addView(text("بلاطة الستارة", 17f).apply { setPadding(0, dp(16), 0, 0) })
         explanation(
             root,
@@ -663,8 +797,8 @@ class MainActivity : Activity(), LifecycleOwner {
             Prefs.GestureMode.POINT ->
                 "☝️ للتالي: سبابتك ممدودة ليفوك وبقية أصابعك مطوية، وثبّتها لحظة.\n" +
                     "👇 للسابق: اقلب إيدك وسبابتك ممدودة ليجوه وبقية أصابعك مطوية، وثبّتها لحظة.\n" +
-                    "👉 سحبة يمين، و👈 سحبة يسار: سبابتك ممدودة لليمين أو اليسار وبقية أصابعك مطوية.\n" +
-                    "وبين تقليبة وتقليبة بنفس الاتجاه، نزّل إيدك أو افتحها لحظة."
+                    "👉 سحبة يمين و👈 سحبة يسار: دوّر معصمك وسبابتك ممدودة ليمينك أو يسارك وبقية أصابعك مطوية، وثبّتها لحظة.\n" +
+                    "الاتجاه المعاكس يشتغل مباشرة بعد تقليبة، وتكرار نفس الاتجاه يحتاج تطوي سبابتك لحظة وترجع تأشّر."
         }
     }
 
@@ -762,7 +896,7 @@ class MainActivity : Activity(), LifecycleOwner {
         GestureService.start(this)
         Toast.makeText(
             this,
-            "اشتغل وضع التقليب ✓ روح لأي تطبيق وافتح قبضتك بنفضة بالاتجاه",
+            "اشتغل وضع التقليب ✓ روح لأي تطبيق وقلّب بإشارتك",
             Toast.LENGTH_LONG
         ).show()
         refreshStatuses()
@@ -803,12 +937,11 @@ class MainActivity : Activity(), LifecycleOwner {
     private fun updatePrefs() = getSharedPreferences("imaati_updates", Context.MODE_PRIVATE)
 
     private fun addUpdateSection(root: LinearLayout) {
-        sectionTitle(root, "التحديثات")
         root.addView(text(
             "الرقم التسلسلي الحالي: v${installedVersionName()} " +
                 "(تسلسلي ${installedVersionCode()})",
             15f
-        ))
+        ).apply { setPadding(0, dp(16), 0, 0) })
         explanation(
             root,
             "الإنترنت يُستخدم بس لفحص وتنزيل التحديثات من GitHub، " +
@@ -875,12 +1008,14 @@ class MainActivity : Activity(), LifecycleOwner {
         if (pendingAutostart) {
             pendingAutostart = false
             // Tile tap on Android 14+: start flip mode by itself, no
-            // second tap. If a permission is missing the permission
-            // section above is what the user needs, so just show it.
+            // second tap. If a permission is missing, open the
+            // permissions group, which is what the user needs.
             if (!GestureService.isRunning && hasCameraPermission() &&
                 SwipeAccessibilityService.isEnabled(this)
             ) {
                 toggleFlipMode()
+            } else if (!GestureService.isRunning) {
+                showScreen(Screen.PERMISSIONS)
             }
         }
     }

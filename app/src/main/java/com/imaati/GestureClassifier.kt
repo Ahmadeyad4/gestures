@@ -116,9 +116,12 @@ object GestureClassifier {
 /**
  * One gesture = one flip. The pointing direction must hold for
  * [holdMs] before it fires. After firing, that same direction stays
- * blocked until the gesture disappears for [RESET_MS] (the hand
- * comes down or opens) and the [COOLDOWN_MS] since the flip has
- * passed, so holding the point never repeats. The opposite
+ * blocked until the gesture disappears for [RESET_MS] (the finger
+ * folds for a moment, or the hand comes down or opens), so holding
+ * the point never repeats; the [COOLDOWN_MS] still guards the next
+ * firing itself. Unblocking must not wait for the cooldown: a user
+ * who folds and re-points inside it would otherwise stay blocked
+ * for as long as they keep pointing. The opposite
  * direction is not blocked: flipping up then immediately pointing
  * down starts its hold at once and fires once hold and cooldown
  * are met, without the hand having to leave the frame first.
@@ -141,9 +144,7 @@ class GestureGate {
         if (direction == null) {
             if (blockedDirection != null) {
                 if (noneSince == 0L) noneSince = nowMs
-                if (nowMs - noneSince >= RESET_MS &&
-                    nowMs - lastFiredAt >= COOLDOWN_MS
-                ) {
+                if (nowMs - noneSince >= RESET_MS) {
                     blockedDirection = null
                     noneSince = 0L
                 }

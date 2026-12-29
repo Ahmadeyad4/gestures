@@ -13,10 +13,11 @@ object Prefs {
     private const val KEY_HOLD_MS = "hold_ms"
     private const val KEY_VIBRATE = "vibrate_on_flip"
     private const val KEY_AUTO_UPDATE = "auto_update"
-    // v2 key: the old key's saved value (or its old palm-move
-    // default) must not cover the new fist-flick default on
-    // existing installs, so the mode starts fresh from this key.
-    private const val KEY_GESTURE_MODE = "gesture_mode_v2"
+    // v3 key: the v2 key's saved value (the fist-flick default the
+    // owner tried and found messy) must not cover the new pointing
+    // default on existing installs, so the mode starts fresh from
+    // this key. Choosing a mode in settings writes here and sticks.
+    private const val KEY_GESTURE_MODE = "gesture_mode_v3"
 
     const val HOLD_MIN_MS = 100
     const val HOLD_MAX_MS = 1000
@@ -73,15 +74,15 @@ object Prefs {
     enum class GestureMode { FLICK, PALM, POINT }
 
     /**
-     * Default is the fist flick (the owner's chosen way: closed fist
-     * opens with a flick in the direction, no holding the palm open
-     * and moving it); the other two stay as alternatives.
+     * Default is pointing with the index finger (the owner tried the
+     * fist flick and found it messy, so pointing is the adopted
+     * way); the flick and palm-move stay as alternatives.
      */
     fun gestureMode(context: Context): GestureMode =
         when (prefs(context).getString(KEY_GESTURE_MODE, null)) {
-            "point" -> GestureMode.POINT
+            "flick" -> GestureMode.FLICK
             "palm" -> GestureMode.PALM
-            else -> GestureMode.FLICK
+            else -> GestureMode.POINT
         }
 
     fun setGestureMode(context: Context, mode: GestureMode) {

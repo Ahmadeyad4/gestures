@@ -215,7 +215,16 @@ class GestureService : Service(), LifecycleOwner {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_gesture)
             .setContentTitle("إيماءاتي شغال")
-            .setContentText("الكاميرا الأمامية تراقب إيدك: سوِّ قبضة وافتحها بنفضة بالاتجاه اللي تريده، وبعد كل مرة ارجع قبضة. التصوير ما ينحفظ ولا يروح لأي مكان.")
+            .setContentText(
+                when (Prefs.gestureMode(this)) {
+                    Prefs.GestureMode.POINT ->
+                        "الكاميرا الأمامية تراقب إيدك: أشر بسبابتك بالاتجاه وثبّتها لحظة. التصوير ما ينحفظ ولا يروح لأي مكان."
+                    Prefs.GestureMode.FLICK ->
+                        "الكاميرا الأمامية تراقب إيدك: سوِّ قبضة وافتحها بنفضة بالاتجاه اللي تريده، وبعد كل مرة ارجع قبضة. التصوير ما ينحفظ ولا يروح لأي مكان."
+                    Prefs.GestureMode.PALM ->
+                        "الكاميرا الأمامية تراقب إيدك: حرّك كفك المفتوح بالاتجاه اللي تريده. التصوير ما ينحفظ ولا يروح لأي مكان."
+                }
+            )
             .setContentIntent(openIntent)
             .setOngoing(true)
             .addAction(
